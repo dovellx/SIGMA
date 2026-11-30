@@ -1,0 +1,49 @@
+schema: spec-driven
+
+# SIGMA 项目级 OpenSpec 上下文（仅写代码本身无法直接推断的约束与演进原则）
+context: |
+  - SIGMA 是基于开源项目 Tau v0.4.12 完全接管演进的独立项目，不再追求无痛 rebase 上游 huggingface/tau。
+  - 项目定位为“主力产品导向”的终端 Coding Agent：优先保障日常 CLI/TUI 流畅度、低延迟裁决与无疲劳审批体验；评测框架主要服务于内部回归与策略调优。
+  - 所有 OpenSpec 产物（proposal、specs、design、tasks）以中文撰写，代码标识符、模块名、事件名与决策点 ID 保持英文。
+  - 命名与迁移采用渐进双轨策略（Strangler）：先切换用户侧身份（sigma CLI、SIGMA_HOME / ~/.sigma、.sigma/），所有新增架构模块直接建在 src/sigma_*（如 sigma_kernel、sigma_orchestrator、sigma_memory、sigma_eval），原 tau_ai / tau_coding 等底层在核心架构稳定后再统一收口改名。
+  - 坚持 Delta-First 规范边界：openspec/specs/ 只记录 SIGMA 新增能力及对原 Tau 行为契约的修改/覆盖，不回填未改动的原 Tau 模块。
+  - 统一技术主轴：
+    1) Judgment Kernel（sigma_kernel）：RuleJudge 快路径 + 轻量 LLM Judge（复用 tau_ai）+ 可插拔 Cascade（预留 ONNX/Laya/Jev 接口），所有决策点支持 active / shadow / off 三态并写入追加式 JudgmentLedger。
+    2) 上下文工程与安全门禁：三级工具裁决（allow / ask / deny）与运行模式（safe / auto-judge / yolo，默认 auto-judge，无头模式对 ask 默认 fail-closed）；大输出 Pointer Store 归档、tool.admission 与 context.forget；finish_turn 防过早停止验证。
+    3) 多 Agent 编排（sigma_orchestrator）：主从分层（Coordinator + 专用 Subagents + 可选 Git Worktree 隔离），共享同一 Judgment Kernel，事件与 Ledger 统一携带 agent_id / parent_id / run_id，审批统一冒泡到主 TUI。
+    4) 三层透明记忆（sigma_memory）：L1 工作记忆（指针归档 + 选择性遗忘）、L2 情景记忆（复用 JSONL 会话树）、L3 长期记忆（项目/用户级可读 Markdown 真源 + SQLite FTS5，预留向量检索口），记忆提取/召回/过期由裁决内核门控。
+    5) 评测适配（sigma_eval）：不自造评测引擎，只提供薄适配层对接 Inspect AI（Agent Solver 与 Ledger 数据集导出），按需对接 Terminal-Bench / Promptfoo。
+  - 核心架构红线：tau_agent 及所有 sigma_kernel / sigma_orchestrator / sigma_memory 严禁依赖 Textual、Rich、Typer/CLI 参数或本地路径硬编码；前端（TUI / Print / RPC / Eval）只消费强类型事件流。
+  - Shadow 先行原则：新增自动化决策点默认先具备 shadow 记账验证路径，经 Ledger 指标确认低误杀后再切 active。
+  - 参考 qybaihe/mu 策略：仅在设计 Judgment Kernel / Ledger / Context Pointer 等相关变更前按需临时浅克隆到 /tmp 定向参考，完成后清理，严禁混入本仓库。
+
+rules:
+  proposal:
+    - 开头明确标注变更类型：architecture / rebrand-migration / capability / cleanup。
+    - 必须包含“Delta vs. 现有代码”说明：明确哪些现有 Tau/SIGMA 代码保留复用、重构、替换或直接删除，避免遗留僵尸代码。
+    - 必须包含清晰的“非目标（Out of Scope）”章节，严格控制单个 Change 的范围。
+  specs:
+    - 聚焦外部可观测契约：类型化事件字段（含 agent_id / parent_id / run_id 约定）、状态机转换、运行模式（safe / auto-judge / yolo）与无头 fail-closed 行为、持久化格式、失败与取消语义。
+    - 每条核心需求给出明确可验证的场景（Given / When / Then 或等价断言）。
+  design:
+    - 必须包含“分层落点分析”：写清新增或改动代码属于 tau_ai / tau_agent / sigma_* / tau_coding 哪一层，并确认不违反内核零 UI/CLI/路径依赖红线。
+    - 必须评估对现有事件流、JSONL 会话回放、Compaction、TUI 交互与 RPC 的兼容性影响。
+    - 涉及子 Agent、并行工具、取消或 TUI 审批冒泡时，必须显式写明异步边界、取消传播与竞态/死锁防护。
+    - 涉及决策点时，必须写清 active / shadow / off 三态行为、规则快路径/异常降级策略以及 Ledger 记录字段。
+    - 必须包含确定性测试方案（使用 FakeProvider / FakeJudge / fake tools，保证无外网可复现并通过 mypy --strict）及死代码清理计划。
+  tasks:
+    - 按可独立验证的小步纵向拆分，避免巨型跨层任务。
+    - 每个实现任务组后必须附带定向单测验证（例如 uv run pytest tests/test_xxx.py）。
+    - 收尾任务必须执行全量检查：uv run pytest、uv run ruff check .、uv run ruff format --check .、uv run mypy 与 openspec validate <change> --strict。
+
+operations:
+  apply:
+    guidance:
+      - 所有 Python / 测试 / 静态检查命令统一通过 uv run 执行。
+      - 严禁在 tau_agent、sigma_kernel、sigma_orchestrator、sigma_memory 中导入 Textual、Rich、Typer 或硬编码 ~/.sigma / ~/.tau 路径。
+      - 核心逻辑测试必须使用 FakeProvider、FakeJudge 与 fake tools 实现确定性验证，不得依赖外部网络。
+      - 若实现中发现设计与现状冲突，先暂停并同步更新 OpenSpec 产物或向用户确认，不要静默偏离 Spec。
+  archive:
+    guidance:
+      - 归档前必须确认全量 uv run pytest、uv run ruff check .、uv run ruff format --check .、uv run mypy 以及 openspec validate <change> --strict 全部通过。
+      - 归档完成后，简要总结本次合入 openspec/specs/ 的行为契约、仍处于 shadow 状态的决策点以及下一个建议推进的 Change。
