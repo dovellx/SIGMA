@@ -33,7 +33,11 @@ def test_default_resource_paths_follow_tau_home_and_share_agents(
     assert paths.root == tau_home
     assert paths.skills_dir == tau_home / "skills"
     assert paths.prompts_dir == tau_home / "prompts"
-    assert paths.themes_dirs == (tau_home / "themes", cwd / ".tau" / "themes")
+    assert paths.themes_dirs == (
+        tau_home / "themes",
+        cwd / ".tau" / "themes",
+        cwd / ".sigma" / "themes",
+    )
     assert paths.system_prompt_path == tau_home / "SYSTEM.md"
     assert paths.append_system_prompt_path == tau_home / "APPEND_SYSTEM.md"
     assert paths.agents_root == Path.home() / ".agents"
@@ -42,6 +46,7 @@ def test_default_resource_paths_follow_tau_home_and_share_agents(
         Path.home() / ".agents" / "skills",
         cwd / ".tau" / "skills",
         cwd / ".agents" / "skills",
+        cwd / ".sigma" / "skills",
     )
 
 
@@ -71,12 +76,19 @@ def test_resource_paths_include_agents_and_project_directories(tmp_path: Path) -
         agents_home / "skills",
         cwd / ".tau" / "skills",
         cwd / ".agents" / "skills",
+        cwd / ".sigma" / "skills",
     )
     assert paths.prompts_dirs == (
         tau_home / "prompts",
         agents_home / "prompts",
         cwd / ".tau" / "prompts",
         cwd / ".agents" / "prompts",
+        cwd / ".sigma" / "prompts",
+    )
+    assert paths.themes_dirs == (
+        tau_home / "themes",
+        cwd / ".tau" / "themes",
+        cwd / ".sigma" / "themes",
     )
     assert paths.system_prompt_path == tau_home / "SYSTEM.md"
     assert paths.append_system_prompt_path == tau_home / "APPEND_SYSTEM.md"
@@ -113,6 +125,42 @@ def test_system_prompt_files_replace_by_precedence_and_append_in_order(tmp_path:
         ("warning", tau_home / "SYSTEM.md"),
         ("info", tau_home / "APPEND_SYSTEM.md"),
         ("info", cwd / ".tau" / "APPEND_SYSTEM.md"),
+    ]
+
+
+def test_sigma_system_prompt_shadows_tau_and_user_and_appends_last(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    sigma_home = tmp_path / "home" / ".sigma"
+    (cwd / ".sigma").mkdir(parents=True)
+    (cwd / ".tau").mkdir(parents=True)
+    sigma_home.mkdir(parents=True)
+    (sigma_home / "SYSTEM.md").write_text("User base", encoding="utf-8")
+    (cwd / ".tau" / "SYSTEM.md").write_text("Tau project base", encoding="utf-8")
+    (cwd / ".sigma" / "SYSTEM.md").write_text("Sigma project base", encoding="utf-8")
+    (sigma_home / "APPEND_SYSTEM.md").write_text("User append", encoding="utf-8")
+    (cwd / ".tau" / "APPEND_SYSTEM.md").write_text("Tau append", encoding="utf-8")
+    (cwd / ".sigma" / "APPEND_SYSTEM.md").write_text("Sigma append", encoding="utf-8")
+
+    resources = discover_system_prompt_resources(
+        TauResourcePaths(root=sigma_home, agents_root=None, cwd=cwd)
+    )
+
+    assert resources.custom_prompt == "Sigma project base"
+    assert resources.custom_prompt_path == cwd / ".sigma" / "SYSTEM.md"
+    assert resources.append_prompt == "User append\n\nTau append\n\nSigma append"
+    assert resources.append_prompts == ("User append", "Tau append", "Sigma append")
+    assert resources.append_prompt_paths == (
+        sigma_home / "APPEND_SYSTEM.md",
+        cwd / ".tau" / "APPEND_SYSTEM.md",
+        cwd / ".sigma" / "APPEND_SYSTEM.md",
+    )
+    assert [(item.severity, item.path) for item in resources.diagnostics] == [
+        ("info", cwd / ".sigma" / "SYSTEM.md"),
+        ("warning", cwd / ".tau" / "SYSTEM.md"),
+        ("warning", sigma_home / "SYSTEM.md"),
+        ("info", sigma_home / "APPEND_SYSTEM.md"),
+        ("info", cwd / ".tau" / "APPEND_SYSTEM.md"),
+        ("info", cwd / ".sigma" / "APPEND_SYSTEM.md"),
     ]
 
 

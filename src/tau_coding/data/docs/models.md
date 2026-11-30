@@ -1,4 +1,4 @@
-# Tau providers and models
+# SIGMA providers and models
 
 A provider hosts models; a model is the exact ID accepted by that provider. Use
 `/login` for durable built-in credentials and `/model` to choose an available
@@ -6,23 +6,24 @@ model.
 
 ## Multiple account profiles
 
-Tau stores one saved credential per provider in its user-data home. The home is
-`~/.tau` by default; set `TAU_HOME` to a non-empty absolute path (after `~`
+SIGMA stores one saved credential per provider in its user-data home. Home
+resolution follows `SIGMA_HOME` > `TAU_HOME` > `~/.sigma`; set `SIGMA_HOME` (or
+`TAU_HOME` for legacy profiles) to a non-empty absolute path (after `~`
 expansion) to select another one. Separate homes isolate credentials, sessions,
 provider preferences, settings, extensions, and caches, which makes shell
 aliases useful for multiple provider accounts:
 
 ```bash
-alias tau-work='TAU_HOME="$HOME/.tau-work" command tau'
-alias tau-personal='TAU_HOME="$HOME/.tau-personal" command tau'
+alias sigma-work='SIGMA_HOME="$HOME/.sigma-work" command sigma'
+alias sigma-personal='SIGMA_HOME="$HOME/.sigma-personal" command sigma'
 ```
 
 Run `/login anthropic-subscription` once through each alias to connect a
 different Claude Pro/Max account. User-level `~/.agents` resources and project
-`.tau`/`.agents` resources remain shared; `TAU_HOME` is an application profile
-boundary, not a security sandbox. Environment-provided API keys also remain
-process-wide. An explicit `TauPaths` supplied by an embedding application takes
-precedence over `TAU_HOME`.
+`.sigma`/`.tau`/`.agents` resources remain shared; `SIGMA_HOME` and `TAU_HOME`
+are application profile boundaries, not security sandboxes. Environment-provided
+API keys also remain process-wide. An explicit `TauPaths` supplied by an
+embedding application takes precedence over `SIGMA_HOME` and `TAU_HOME`.
 
 ## Built-in llama.cpp
 
@@ -42,13 +43,13 @@ troubleshooting, Doctor, and reset behavior.
 After setup, choose models in `/model` or start explicitly:
 
 ```bash
-tau --provider llama.cpp --model <server-reported-id>
-tau --provider llama.cpp --model <server-reported-id> --print "summarize this project"
+sigma --provider llama.cpp --model <server-reported-id>
+sigma --provider llama.cpp --model <server-reported-id> --print "summarize this project"
 ```
 
 The built-in provider is dynamic and process-local. Its safe endpoint/model
-snapshot is stored under `~/.tau/state/extensions/llama.cpp.json`; its optional
-secret is stored separately in `~/.tau/credentials.json`. Dynamic definitions
+snapshot is stored under `~/.sigma/state/extensions/llama.cpp.json`; its optional
+secret is stored separately in `~/.sigma/credentials.json`. Dynamic definitions
 are never copied into `catalog.toml`, `providers.json`, or session files. A
 cached snapshot can keep an explicit startup usable during temporary server
 downtime. An unavailable local backend is never an implicit fallback for a new
@@ -77,7 +78,7 @@ mutation. User/project dynamic providers cannot persist scoped references.
 ## Existing custom providers
 
 Other OpenAI-compatible endpoints can still be configured with `/login custom`,
-`tau setup`, or a user-level `~/.tau/catalog.toml` entry. That path is useful for
+`sigma setup`, or a user-level `~/.sigma/catalog.toml` entry. That path is useful for
 Ollama, gateways, and older manually configured local providers. An existing
 provider named `llama-cpp` remains distinct from the built-in `llama.cpp`; Tau
 does not migrate or overwrite it.
@@ -95,7 +96,7 @@ Provider/model selection precedence is explicit CLI selection, the resumed
 transcript's provider-aware model entry, the session record for legacy sessions,
 a durable default, and then a usable durable provider. A model chosen in the
 interactive `/model` picker is previewed until the next message, then committed
-and saved as the durable default provider model in `~/.tau/providers.json`;
+and saved as the durable default provider model in `~/.sigma/providers.json`;
 explicit CLI `--model` startup remains per-invocation and does not update the
 durable default. Dynamic local providers are selected only by explicit startup, a
 resumed local session, or an in-session `/model`/`/local` action. The old
@@ -140,23 +141,23 @@ immediately and refresh in the background. A refreshed catalog that drops the
 active model (including an empty catalog) updates the picker without replacing
 the already running provider. The missing model cannot be selected again until
 it reappears. A pending TUI preview is not used when rebuilding the committed
-runtime. `tau update --models` forces a
+runtime. `sigma update --models` forces a
 refresh. Results are ETag-revalidated, throttled to four hours, and cached at
-`~/.tau/models-store.json`; a cache applies only when newer than the bundled
-snapshot. Since Tau has no hosted catalog service, it fetches models.dev and
+`~/.sigma/models-store.json`; a cache applies only when newer than the bundled
+snapshot. Since SIGMA has no hosted catalog service, it fetches models.dev and
 NVIDIA directly and transforms them locally.
 
 The `openai-codex` provider is different: its inventory is account-specific.
-When Codex OAuth is configured, Tau loads the last successful account-matched
-snapshot from `~/.tau/codex-models-store.json` at startup. This makes a model
+When Codex OAuth is configured, SIGMA loads the last successful account-matched
+snapshot from `~/.sigma/codex-models-store.json` at startup. This makes a model
 that was discovered in an earlier session available immediately. Opening
 `/model` or `/scoped-models` refreshes the authenticated Codex `/models` catalog
 in the background. Because that endpoint filters models by official-client
-version, Tau first resolves the current stable `@openai/codex` release from the
+version, SIGMA first resolves the current stable `@openai/codex` release from the
 npm registry. The version lookup is ETag-revalidated, throttled to four hours,
-and cached at `~/.tau/codex-version-store.json`; a stale cached or bundled
+and cached at `~/.sigma/codex-version-store.json`; a stale cached or bundled
 version is the non-fatal fallback. This lets newly gated models appear without a
-Tau release.
+release.
 
 A successful live snapshot replaces the checked-in Codex inventory for that
 process and supplies model names, input modalities, reasoning efforts, and
@@ -183,10 +184,9 @@ older session has a stale saved selection, resume it and explicitly select the
 intended model in `/model` to record the correction.
 
 Static-model startup never requires network. Missing, invalid, or incompatible generated or
-cached data falls back silently to `catalog.toml`. User `~/.tau/catalog.toml`
+cached data falls back silently to `catalog.toml`. User `~/.sigma/catalog.toml`
 overlays are applied last. When withdrawing one provider's model, add it to that
 provider's `removed_models` list so stale user overlays cannot restore it.
 
-Update `website/content/guides/providers-and-models.md` and a development note
-for substantial changes. Run focused provider tests, full pytest, Ruff,
-formatting, mypy, and the website build when published docs change.
+Update OpenSpec specs and `src/tau_coding/data/docs/models.md` for substantial
+changes. Run focused provider tests, full pytest, Ruff, formatting, and mypy.

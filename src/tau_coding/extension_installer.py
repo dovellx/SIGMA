@@ -38,11 +38,12 @@ def install_extension(
     extensions_dir: Path | None = None,
     command_runner: CommandRunner = subprocess.run,
 ) -> Path:
-    """Install one extension into Tau's user extension directory.
+    """Install one extension into SIGMA's user extension directory.
 
     Local Python files are copied. Local package directories and Git
-    repositories must expose ``extension.py`` or ``[tool.tau].extensions`` so
-    the normal user-directory discovery path can load them on the next run.
+    repositories must expose ``extension.py``, ``[tool.sigma].extensions``, or
+    ``[tool.tau].extensions`` so the normal user-directory discovery path can
+    load them on the next run.
     """
     destination_root = extensions_dir or TauPaths().user_extensions_dir
     staging_root: Path | None = None
@@ -165,7 +166,7 @@ def _validate_staged_extension(staging_root: Path) -> None:
     if not discovered:
         raise ExtensionInstallError(
             "an extension directory must contain extension.py or declare "
-            "[tool.tau].extensions in pyproject.toml"
+            "[tool.sigma].extensions or [tool.tau].extensions in pyproject.toml"
         )
 
 

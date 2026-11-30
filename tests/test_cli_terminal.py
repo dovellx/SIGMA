@@ -31,13 +31,12 @@ def test_command_help_never_starts_tui(monkeypatch: pytest.MonkeyPatch, command:
         pytest.fail("Help must not prepare a session or start the TUI")
 
     monkeypatch.setattr(cli, "run_openai_tui", unexpected)
-    monkeypatch.setattr(cli, "_cached_startup_update_notice", unexpected)
     result = CliRunner().invoke(cli.app, [command, "--help"])
 
     output = Text.from_ansi(result.output).plain
     assert result.exit_code == 0
     assert "Usage:" in output
-    assert "Tau coding-agent harness" in output
+    assert "SIGMA coding-agent harness" in output
 
 
 @pytest.mark.parametrize(
@@ -58,7 +57,6 @@ def test_literal_help_tokens_remain_prompt_text(
         prompts.append(args[6])
 
     monkeypatch.setattr(cli, "run_openai_tui", fake_tui)
-    monkeypatch.setattr(cli, "_cached_startup_update_notice", lambda: None)
     result = CliRunner().invoke(cli.app, args)
 
     assert result.exit_code == 0
@@ -79,7 +77,6 @@ def test_print_mode_preserves_help_tokens_without_terminal_validation(
         pytest.fail("Headless modes must not require a terminal")
 
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_print)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "_require_interactive_terminal", unexpected)
     result = CliRunner().invoke(cli.app, [*mode_args, "skills", "--help"])
 
@@ -145,13 +142,13 @@ def test_headless_tui_fails_before_preparation(
 
     monkeypatch.setattr(cli, "run_tui_app", unexpected)
     monkeypatch.setattr(cli, "startup_release_notes_notice", unexpected)
-    monkeypatch.setattr(cli, "_cached_startup_update_notice", lambda: None)
     result = CliRunner().invoke(cli.app, args)
 
     output = Text.from_ansi(result.output).plain
     assert result.exit_code == 2
     assert "requires a terminal" in output
     assert "--print" in output
+    assert not (tmp_path / ".sigma" / "sessions").exists()
     assert not (tmp_path / ".tau" / "sessions").exists()
 
 
@@ -168,7 +165,6 @@ def test_headless_subprocess_exits_without_creating_a_session(
         "USERPROFILE": str(home),
         "TAU_HOME": str(home / ".tau"),
         "TAU_OFFLINE": "1",
-        "TAU_NO_UPDATE_CHECK": "1",
         "NO_COLOR": "1",
     }
     # subprocess.run kills and waits for its child on timeout, so a regression

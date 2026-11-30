@@ -79,7 +79,9 @@ def extension_dirs(
     """
     dirs: list[Path] = []
     if include_project_dir and paths.cwd is not None and paths.project_resources_enabled:
-        dirs.append(paths.cwd / ".tau" / "extensions")
+        tau_paths = paths._paths()
+        dirs.append(tau_paths.project_extensions_dir(paths.cwd))
+        dirs.append(tau_paths.project_tau_extensions_dir(paths.cwd))
     if include_user_dir:
         dirs.append(paths.root / "extensions")
     return tuple(_dedupe(dirs))
@@ -125,7 +127,9 @@ def discover_extensions(
     if include_resource_dirs:
         directories: list[tuple[Path, ExtensionSource]] = []
         if include_project_dir and paths.cwd is not None and paths.project_resources_enabled:
-            directories.append((paths.cwd / ".tau" / "extensions", "project"))
+            tau_paths = paths._paths()
+            directories.append((tau_paths.project_extensions_dir(paths.cwd), "project"))
+            directories.append((tau_paths.project_tau_extensions_dir(paths.cwd), "project"))
         if include_user_dir:
             directories.append((paths.root / "extensions", "user"))
         seen_directories: set[Path] = set()
@@ -249,12 +253,10 @@ def _discover_in_dir(
 def _manifest_entries(
     directory: Path, diagnostics: list[ResourceDiagnostic]
 ) -> list[DiscoveredExtension]:
-    """Resolve entry files declared in `<dir>/pyproject.toml` under `[tool.tau]`.
+    """Resolve entry files declared in `<dir>/pyproject.toml` under `[tool.sigma]` or `[tool.tau]`.
 
-    Pi's loader resolves a directory's `package.json` `pi.extensions` field
-    before falling back to the `index.ts` convention ("complex packages must
-    use package.json manifest"); `tool.tau.extensions` is the Python-shaped
-    equivalent. An empty result means "no usable manifest" and callers fall
+    Prefers `tool.sigma.extensions` and falls back to `tool.tau.extensions` for
+    compatibility. An empty result means "no usable manifest" and callers fall
     back to the `extension.py` convention.
     """
     manifest = directory / "pyproject.toml"
@@ -273,8 +275,15 @@ def _manifest_entries(
         )
         return []
     tool_table = data.get("tool")
+    sigma_table = tool_table.get("sigma") if isinstance(tool_table, dict) else None
     tau_table = tool_table.get("tau") if isinstance(tool_table, dict) else None
-    declared = tau_table.get("extensions") if isinstance(tau_table, dict) else None
+    sigma_declared = sigma_table.get("extensions") if isinstance(sigma_table, dict) else None
+    if sigma_declared is not None:
+        declared: object = sigma_declared
+        manifest_key = "tool.sigma.extensions"
+    else:
+        declared = tau_table.get("extensions") if isinstance(tau_table, dict) else None
+        manifest_key = "tool.tau.extensions"
     if declared is None:
         return []
     if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
@@ -282,7 +291,7 @@ def _manifest_entries(
             ResourceDiagnostic(
                 kind="extension",
                 path=manifest,
-                message="`tool.tau.extensions` must be a list of file paths",
+                message=f"`{manifest_key}` must be a list of file paths",
                 severity="error",
             )
         )

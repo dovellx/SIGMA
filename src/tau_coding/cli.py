@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from functools import partial
 from os import environ
 from pathlib import Path
@@ -50,6 +50,7 @@ from tau_coding.provider_config import (
     upsert_openai_compatible_provider,
 )
 from tau_coding.provider_runtime import ClosableModelProvider, create_model_provider
+from tau_coding.release_notes import startup_release_notes_notice
 from tau_coding.rendering import PrintOutputMode, create_event_renderer
 from tau_coding.resources import TauResourcePaths
 from tau_coding.rpc import RpcServer
@@ -70,13 +71,6 @@ from tau_coding.session_preparation import prepare_coding_session
 from tau_coding.shell_config import load_shell_settings
 from tau_coding.thinking import THINKING_LEVELS, ThinkingLevel, normalize_thinking_level
 from tau_coding.tui import run_tui_app
-from tau_coding.update_check import (
-    UpdateNotice,
-    cached_update_notice,
-    startup_release_notes_notice,
-    startup_update_notice,
-)
-from tau_coding.updater import update_tau
 from tau_coding.version import current_version as _current_version
 
 
@@ -121,22 +115,22 @@ class _TauGroup(TyperGroup):
 
 
 app = typer.Typer(
-    name="tau",
+    name="sigma",
     cls=_TauGroup,
-    help="Tau coding-agent harness.",
+    help="SIGMA coding-agent harness.",
     epilog="""Commands:
 
-  tau install SOURCE [--force] - Install a trusted local or Git extension.
+  sigma install SOURCE [--force] - Install a trusted local or Git extension.
 
-  tau update - Upgrade Tau.
+  sigma update --models - Force-refresh the local model catalog cache.
 
-  tau sessions - List indexed sessions.
+  sigma sessions - List indexed sessions.
 
-  tau export REF [DEST] - Export a session as HTML or JSONL.
+  sigma export REF [DEST] - Export a session as HTML or JSONL.
 
-  tau providers - List configured model providers.
+  sigma providers - List configured model providers.
 
-  tau setup - Configure an OpenAI-compatible provider.
+  sigma setup - Configure an OpenAI-compatible provider.
 """,
     add_completion=False,
     context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
@@ -149,20 +143,20 @@ def providers_command() -> None:
 
 
 def install_command(args: list[str]) -> None:
-    """Install an extension into Tau's user extension directory."""
+    """Install an extension into SIGMA's user extension directory."""
     source: str | None = None
     force = False
     for arg in args:
         if arg == "--force":
             force = True
         elif arg.startswith("-"):
-            raise typer.BadParameter(f"Unknown option for `tau install`: {arg}")
+            raise typer.BadParameter(f"Unknown option for `sigma install`: {arg}")
         elif source is None:
             source = arg
         else:
-            raise typer.BadParameter("Usage: tau install <source> [--force]")
+            raise typer.BadParameter("Usage: sigma install <source> [--force]")
     if source is None:
-        raise typer.BadParameter("Usage: tau install <source> [--force]")
+        raise typer.BadParameter("Usage: sigma install <source> [--force]")
 
     typer.echo(
         "Warning: extensions execute arbitrary Python with your user permissions. "
@@ -206,7 +200,7 @@ def setup_command(
         f"Saved provider '{provider.name}' to {user_catalog_path()} and preferences to {path}"
     )
     if provider.api_key_env not in environ:
-        typer.echo(f"Set {provider.api_key_env} before running Tau with this provider.", err=True)
+        typer.echo(f"Set {provider.api_key_env} before running SIGMA with this provider.", err=True)
 
 
 @app.callback(invoke_without_command=True)
@@ -254,28 +248,28 @@ def main(
     ] = None,
     setup_base_url: Annotated[
         str,
-        typer.Option("--base-url", help="OpenAI-compatible base URL for `tau setup`."),
+        typer.Option("--base-url", help="OpenAI-compatible base URL for `sigma setup`."),
     ] = DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
     setup_api_key_env: Annotated[
         str,
-        typer.Option("--api-key-env", help="API key environment variable for `tau setup`."),
+        typer.Option("--api-key-env", help="API key environment variable for `sigma setup`."),
     ] = "OPENAI_API_KEY",
     setup_timeout_seconds: Annotated[
         float,
         typer.Option(
             "--timeout-seconds",
-            help="HTTP timeout in seconds for `tau setup` provider requests.",
+            help="HTTP timeout in seconds for `sigma setup` provider requests.",
         ),
     ] = DEFAULT_OPENAI_COMPATIBLE_TIMEOUT_SECONDS,
     setup_max_retries: Annotated[
         int,
-        typer.Option("--max-retries", help="Provider retry count for `tau setup`."),
+        typer.Option("--max-retries", help="Provider retry count for `sigma setup`."),
     ] = DEFAULT_OPENAI_COMPATIBLE_MAX_RETRIES,
     setup_max_retry_delay_seconds: Annotated[
         float,
         typer.Option(
             "--max-retry-delay-seconds",
-            help="Provider retry delay in seconds for `tau setup`.",
+            help="Provider retry delay in seconds for `sigma setup`.",
         ),
     ] = DEFAULT_OPENAI_COMPATIBLE_MAX_RETRY_DELAY_SECONDS,
     setup_default: Annotated[
@@ -368,7 +362,7 @@ def main(
         bool,
         typer.Option(
             "--export",
-            help="Export the given session id or JSONL path (mirrors `tau export`).",
+            help="Export the given session id or JSONL path (mirrors `sigma export`).",
         ),
     ] = False,
     no_extensions: Annotated[
@@ -382,7 +376,10 @@ def main(
         bool,
         typer.Option(
             "--project-extensions",
-            help="Also load trusted project .tau/extensions (additional code opt-in).",
+            help=(
+                "Also load trusted project .sigma/extensions or .tau/extensions "
+                "(additional code opt-in)."
+            ),
         ),
     ] = False,
     approve: Annotated[
@@ -395,23 +392,24 @@ def main(
     ] = False,
     version: Annotated[
         bool,
-        typer.Option("--version", "-v", help="Show Tau's version and exit."),
+        typer.Option("--version", "-v", help="Show SIGMA's version and exit."),
     ] = False,
     models: Annotated[
         bool,
-        typer.Option("--models", help="With `tau update`, refresh model catalogs only."),
+        typer.Option("--models", help="With `sigma update --models`, refresh model catalogs."),
     ] = False,
 ) -> None:
-    """Run the Tau CLI."""
+    """Run the SIGMA CLI."""
     current_version = _current_version()
     if version:
-        typer.echo(f"tau {current_version}")
+        typer.echo(f"sigma {current_version}")
         raise typer.Exit()
 
     try:
         TauPaths()
     except ValueError as exc:
-        raise typer.BadParameter(str(exc), param_hint="TAU_HOME") from exc
+        param_hint = "SIGMA_HOME" if environ.get("SIGMA_HOME") else "TAU_HOME"
+        raise typer.BadParameter(str(exc), param_hint=param_hint) from exc
 
     if ctx.invoked_subcommand is not None:
         return
@@ -424,7 +422,7 @@ def main(
 
     if resume is not None:
         raise typer.BadParameter(
-            f"--resume was renamed to --session. Use `tau --session {resume}` instead."
+            f"--resume was renamed to --session. Use `sigma --session {resume}` instead."
         )
 
     if session is not None and new_session:
@@ -435,12 +433,12 @@ def main(
     if prompt_option is not None:
         raise typer.BadParameter(
             "--prompt was removed. Pass the prompt positionally and use --print, e.g. "
-            f'`tau --print "{prompt_option}"`.'
+            f'`sigma --print "{prompt_option}"`.'
         )
 
     if output is not None:
         raise typer.BadParameter(
-            f"--output was renamed to --mode. Use `tau --mode {output.value}` instead."
+            f"--output was renamed to --mode. Use `sigma --mode {output.value}` instead."
         )
 
     if extension_legacy is not None:
@@ -475,7 +473,7 @@ def main(
     if not rpc_requested and not print_requested and not export and command == "update":
         positional_models = positional_args[1:] == ["--models"]
         if len(positional_args) != 1 and not positional_models:
-            raise typer.BadParameter("Usage: tau update [--models]")
+            raise typer.BadParameter("Usage: sigma update --models")
         if models or positional_models:
             update_models_command()
         else:
@@ -483,7 +481,7 @@ def main(
         raise typer.Exit()
 
     if models:
-        raise typer.BadParameter("--models is only supported with `tau update`")
+        raise typer.BadParameter("--models is only supported with `sigma update --models`")
 
     if not rpc_requested and not print_requested and not export and command == "install":
         install_command(positional_args[1:])
@@ -571,8 +569,6 @@ def main(
         raise typer.Exit()
 
     if not print_requested:
-        # A due PyPI check runs in the background once the TUI is up.
-        notice = _cached_startup_update_notice()
         try:
             tui_args = (
                 model,
@@ -582,7 +578,6 @@ def main(
                 provider,
                 auto_compact_threshold,
                 initial_prompt,
-                notice,
                 extension_paths,
                 not no_extensions,
                 project_extensions,
@@ -602,19 +597,15 @@ def main(
         except (RuntimeError, ValueError) as exc:
             raise typer.BadParameter(str(exc)) from exc
         if resumable_session_id is not None:
-            typer.echo(f"To resume this session: tau --session {resumable_session_id}")
+            typer.echo(f"To resume this session: sigma --session {resumable_session_id}")
         raise typer.Exit()
 
     prompt = _merge_stdin_prompt(initial_prompt or "")
     if not prompt:
         raise typer.BadParameter(
-            'Usage: tau --print "<prompt>" (or --mode text|json|transcript "<prompt>"); '
+            'Usage: sigma --print "<prompt>" (or --mode text|json|transcript "<prompt>"); '
             "a prompt can also be piped in via stdin"
         )
-
-    notice = _startup_update_notice()
-    if notice is not None and effective_output is PrintOutputMode.text:
-        typer.echo(notice.message, err=True)
 
     try:
         print_args = (
@@ -674,7 +665,6 @@ async def run_openai_tui(
     provider_name: str | None = None,
     auto_compact_token_threshold: int | None = None,
     initial_prompt: str | None = None,
-    update_notice: UpdateNotice | None = None,
     extension_paths: tuple[Path, ...] = (),
     extensions_enabled: bool = True,
     project_extensions_enabled: bool = False,
@@ -688,7 +678,6 @@ async def run_openai_tui(
     _require_interactive_terminal()
     release_notes_notice = startup_release_notes_notice(_current_version())
     startup_notices = (release_notes_notice.message,) if release_notes_notice is not None else ()
-    deferred_update_notice = _deferred_startup_update_notice() if update_notice is None else None
     return await run_tui_app(
         model=model,
         cwd=cwd,
@@ -697,8 +686,6 @@ async def run_openai_tui(
         provider_name=provider_name,
         auto_compact_token_threshold=auto_compact_token_threshold,
         initial_prompt=initial_prompt,
-        startup_update_notice=update_notice.message if update_notice is not None else None,
-        deferred_startup_update_notice=deferred_update_notice,
         startup_notices=startup_notices,
         extension_paths=extension_paths,
         extensions_enabled=extensions_enabled,
@@ -708,29 +695,6 @@ async def run_openai_tui(
         trust_override=trust_override,
         thinking_level_override=thinking_level_override,
     )
-
-
-def _startup_update_notice() -> UpdateNotice | None:
-    return startup_update_notice(_current_version())
-
-
-def _cached_startup_update_notice() -> UpdateNotice | None:
-    """Return a cached update notice without contacting PyPI."""
-    notice, _check_due = cached_update_notice(_current_version())
-    return notice
-
-
-def _deferred_startup_update_notice() -> Callable[[], str | None] | None:
-    """Return a blocking PyPI check for the TUI to run when the cache is stale."""
-    _notice, check_due = cached_update_notice(_current_version())
-    if not check_due:
-        return None
-
-    def check() -> str | None:
-        notice = _startup_update_notice()
-        return notice.message if notice is not None else None
-
-    return check
 
 
 def update_models_command() -> None:
@@ -751,21 +715,14 @@ def update_models_command() -> None:
 
 
 def update_command() -> None:
-    """Upgrade Tau using the installer that manages the current environment."""
-    result = update_tau()
-    if not result.succeeded:
-        typer.echo("Could not safely update Tau:", err=True)
-        for failure in result.failures:
-            typer.echo(f"- {failure}", err=True)
-        raise typer.Exit(1)
-    if result.stdout:
-        typer.echo(result.stdout)
-    if result.stderr:
-        typer.echo(result.stderr, err=True)
-    if result.deferred:
-        typer.echo(f"Tau update handed off with: {' '.join(result.command or ())}")
-    else:
-        typer.echo(f"Tau update completed with: {' '.join(result.command or ())}")
+    """Report that PyPI self-updates were removed in SIGMA."""
+    typer.echo(
+        "Self-updating from PyPI (`tau-ai`) has been removed in SIGMA. "
+        "Run `sigma update --models` to refresh the model catalog, or update "
+        "SIGMA from source (e.g. `git pull && uv sync`).",
+        err=True,
+    )
+    raise typer.Exit(1)
 
 
 def render_session_list(records: list[CodingSessionRecord]) -> None:
@@ -884,7 +841,9 @@ def _merge_stdin_prompt(prompt: str) -> str:
 
 def _parse_export_cli_args(args: list[str]) -> tuple[str, Path | None, str | None]:
     if not args:
-        raise RuntimeError("Usage: tau export <session-id-or-jsonl> [--format html|jsonl] [output]")
+        raise RuntimeError(
+            "Usage: sigma export <session-id-or-jsonl> [--format html|jsonl] [output]"
+        )
     session_ref = args[0]
     output_path: Path | None = None
     export_format: str | None = None
@@ -895,7 +854,7 @@ def _parse_export_cli_args(args: list[str]) -> tuple[str, Path | None, str | Non
             index += 1
             if index >= len(args):
                 raise RuntimeError(
-                    "Usage: tau export <session-id-or-jsonl> [--format html|jsonl] [output]"
+                    "Usage: sigma export <session-id-or-jsonl> [--format html|jsonl] [output]"
                 )
             export_format = args[index]
         elif arg.startswith("--format="):
@@ -906,7 +865,7 @@ def _parse_export_cli_args(args: list[str]) -> tuple[str, Path | None, str | Non
             output_path = Path(arg).expanduser()
         else:
             raise RuntimeError(
-                "Usage: tau export <session-id-or-jsonl> [--format html|jsonl] [output]"
+                "Usage: sigma export <session-id-or-jsonl> [--format html|jsonl] [output]"
             )
         index += 1
     return session_ref, output_path, export_format

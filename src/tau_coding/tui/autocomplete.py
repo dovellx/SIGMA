@@ -18,6 +18,7 @@ IGNORED_FILE_COMPLETION_DIRS = frozenset(
         ".mypy_cache",
         ".pytest_cache",
         ".ruff_cache",
+        ".sigma",
         ".tau",
         ".tox",
         ".venv",

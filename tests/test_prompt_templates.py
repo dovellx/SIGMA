@@ -90,6 +90,30 @@ def test_load_prompt_templates_with_diagnostics_reports_overrides(tmp_path: Path
     assert "overrides lower-precedence resource" in diagnostics[0].message
 
 
+def test_project_sigma_prompt_overrides_tau_and_agents_prompts(tmp_path: Path) -> None:
+    sigma_home = tmp_path / "home" / ".sigma"
+    agents_home = tmp_path / "home" / ".agents"
+    cwd = tmp_path / "project"
+    for directory, content in (
+        (sigma_home / "prompts", "User review"),
+        (cwd / ".tau" / "prompts", "Tau review"),
+        (cwd / ".agents" / "prompts", "Agents review"),
+        (cwd / ".sigma" / "prompts", "Sigma review"),
+    ):
+        directory.mkdir(parents=True)
+        (directory / "review.md").write_text(content, encoding="utf-8")
+
+    templates, diagnostics = load_prompt_templates_with_diagnostics(
+        TauResourcePaths(root=sigma_home, agents_root=agents_home, cwd=cwd)
+    )
+
+    assert [template.name for template in templates] == ["review"]
+    assert templates[0].path == cwd / ".sigma" / "prompts" / "review.md"
+    assert templates[0].content == "Sigma review"
+    assert len(diagnostics) == 3
+    assert all("overrides lower-precedence resource" in d.message for d in diagnostics)
+
+
 @pytest.mark.parametrize("reserved_name", ["prompts", "skills", "tools"])
 def test_reserved_picker_template_is_ignored_with_diagnostic(
     tmp_path: Path, reserved_name: str

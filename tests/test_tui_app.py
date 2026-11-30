@@ -745,6 +745,40 @@ def test_session_sidebar_groups_skills_by_origin(
     )
 
 
+def test_session_sidebar_groups_sigma_origins_in_precedence_order(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    isolate_home(monkeypatch, tmp_path)
+    session = FakeSession()
+    session.cwd = tmp_path / "project"
+    session.skills = (
+        Skill("project-sigma", session.cwd / ".sigma/skills/project-sigma/SKILL.md", ""),
+        Skill("project-agents", session.cwd / ".agents/skills/project-agents/SKILL.md", ""),
+        Skill("user-sigma", tmp_path / ".sigma/skills/user-sigma/SKILL.md", ""),
+        Skill("project-tau", session.cwd / ".tau/skills/project-tau/SKILL.md", ""),
+        Skill("user-agents", tmp_path / ".agents/skills/user-agents/SKILL.md", ""),
+    )
+    console = Console(record=True, width=80)
+
+    console.print(render_session_sidebar(session))
+
+    output = console.export_text()
+    expected_groups = (
+        ("~/.sigma/skills", "user-sigma"),
+        ("~/.agents/skills", "user-agents"),
+        ("./.tau/skills", "project-tau"),
+        ("./.agents/skills", "project-agents"),
+        ("./.sigma/skills", "project-sigma"),
+    )
+    assert all(
+        re.search(rf"{re.escape(origin)}\s+• {name}", output) for origin, name in expected_groups
+    )
+    assert [output.index(origin) for origin, _name in expected_groups] == sorted(
+        output.index(origin) for origin, _name in expected_groups
+    )
+
+
 def test_session_sidebar_orders_configured_tau_home_before_shared_and_project_resources(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -813,6 +847,40 @@ def test_session_sidebar_groups_and_shows_all_prompts(
     for index in range(1, 5):
         assert f"• extra-{index}" in output
     assert "more)" not in output
+    assert [output.index(origin) for origin, _name in expected_groups] == sorted(
+        output.index(origin) for origin, _name in expected_groups
+    )
+
+
+def test_session_sidebar_groups_sigma_prompt_origins_in_precedence_order(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    isolate_home(monkeypatch, tmp_path)
+    session = FakeSession()
+    session.cwd = tmp_path / "project"
+    session.prompt_templates = (
+        PromptTemplate("project-sigma", session.cwd / ".sigma/prompts/project-sigma.md", ""),
+        PromptTemplate("project-agents", session.cwd / ".agents/prompts/project-agents.md", ""),
+        PromptTemplate("user-sigma", tmp_path / ".sigma/prompts/user-sigma.md", ""),
+        PromptTemplate("project-tau", session.cwd / ".tau/prompts/project-tau.md", ""),
+        PromptTemplate("user-agents", tmp_path / ".agents/prompts/user-agents.md", ""),
+    )
+    console = Console(record=True, width=80)
+
+    console.print(render_session_sidebar(session))
+
+    output = console.export_text()
+    expected_groups = (
+        ("~/.sigma/prompts", "user-sigma"),
+        ("~/.agents/prompts", "user-agents"),
+        ("./.tau/prompts", "project-tau"),
+        ("./.agents/prompts", "project-agents"),
+        ("./.sigma/prompts", "project-sigma"),
+    )
+    assert all(
+        re.search(rf"{re.escape(origin)}\s+• {name}", output) for origin, name in expected_groups
+    )
     assert [output.index(origin) for origin, _name in expected_groups] == sorted(
         output.index(origin) for origin, _name in expected_groups
     )
@@ -5603,38 +5671,6 @@ async def test_submitted_prompt_is_painted_before_session_prompt_runs() -> None:
 
 
 @pytest.mark.anyio
-async def test_deferred_update_check_runs_after_mount_and_shows_notice() -> None:
-    release_check = threading.Event()
-    check_threads: list[str] = []
-
-    def slow_update_check() -> str | None:
-        check_threads.append(threading.current_thread().name)
-        release_check.wait(timeout=5)
-        return "Tau 9.9.9 is available (installed: 0.1.0). Run `tau update` to upgrade."
-
-    app = TauTuiApp(FakeSession(), deferred_update_notice=slow_update_check)
-
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        # The UI is interactive while the check is still waiting on the network.
-        assert app.query_one(PromptInput).has_focus
-        assert not any(item.highlight == "update" for item in app.state.items)
-
-        release_check.set()
-        for _ in range(50):
-            if any(item.highlight == "update" for item in app.state.items):
-                break
-            await asyncio.sleep(0.01)
-        await pilot.pause()
-
-        assert check_threads and check_threads[0] != threading.main_thread().name
-        assert any(
-            "Tau 9.9.9 is available" in widget.selection_text
-            for widget in app.query(TranscriptMessageWidget)
-        )
-
-
-@pytest.mark.anyio
 async def test_tui_app_activity_ticks_do_not_reread_session_title() -> None:
     class CountingTitleSession(FakeSession):
         title_reads = 0
@@ -8780,7 +8816,8 @@ async def test_tui_tree_labels_filter_timestamps_and_clear() -> None:
 
         await pilot.press("ctrl+l")
         await pilot.pause()
-        assert "2023-11-14" in str(tree_list.children[2].query_one(Label).render())
+        expected_date = datetime.fromtimestamp(1_700_000_001.0).strftime("%Y-%m-%d")
+        assert expected_date in str(tree_list.children[2].query_one(Label).render())
 
         await pilot.press("ctrl+f")
         await pilot.pause()
@@ -9634,7 +9671,7 @@ async def test_tui_login_saves_provider_key(
     assert session.provider_name == "openai"
     assert session.prompt_texts == []
     assert all(item.text != "stored-openai-key" for item in app.state.items)
-    assert (tmp_path / ".tau" / "credentials.json").read_text(encoding="utf-8")
+    assert (tmp_path / ".sigma" / "credentials.json").read_text(encoding="utf-8")
 
 
 @pytest.mark.anyio
@@ -9715,7 +9752,7 @@ async def test_tui_login_openai_codex_saves_oauth_credentials(
     assert session.provider_name == "openai-codex"
     assert tui_app.load_provider_settings().default_provider == "openai"
     assert all("access-token" not in item.text for item in app.state.items)
-    credentials = (tmp_path / ".tau" / "credentials.json").read_text(encoding="utf-8")
+    credentials = (tmp_path / ".sigma" / "credentials.json").read_text(encoding="utf-8")
     assert '"type": "oauth"' in credentials
     assert "refresh-token" in credentials
 
@@ -9742,7 +9779,7 @@ async def test_tui_login_custom_provider_writes_catalog_and_preferences(
             )
         )
 
-    paths = TauPaths(home=tmp_path / ".tau")
+    paths = TauPaths(home=tmp_path / ".sigma")
     catalog = user_catalog_path(paths).read_text(encoding="utf-8")
     settings = tui_app.load_provider_settings(paths)
 
@@ -9751,7 +9788,7 @@ async def test_tui_login_custom_provider_writes_catalog_and_preferences(
     assert 'base_url = "https://api.studio.nebius.ai/v1"' in catalog
     assert 'models = ["deepseek-ai/DeepSeek-V4-Pro", "Qwen/Qwen3-Coder"]' in catalog
     assert settings.get_provider("nebius").default_model == "deepseek-ai/DeepSeek-V4-Pro"
-    assert FileCredentialStore(tmp_path / ".tau" / "credentials.json").get("nebius") == (
+    assert FileCredentialStore(tmp_path / ".sigma" / "credentials.json").get("nebius") == (
         "stored-nebius-key"
     )
     assert session.provider_reload_count == 1
@@ -9778,7 +9815,7 @@ async def test_tui_login_preserves_existing_scoped_models_and_providers(
     tmp_path: Path,
 ) -> None:
     isolate_home(monkeypatch, tmp_path)
-    tau_home = tmp_path / ".tau"
+    sigma_home = tmp_path / ".sigma"
     settings = ProviderSettings(
         default_provider="local",
         providers=(
@@ -9806,7 +9843,7 @@ async def test_tui_login_preserves_existing_scoped_models_and_providers(
     assert saved.get_provider("local").default_model == "qwen"
     assert saved.get_provider("openrouter").credential_name == "openrouter"
     assert saved.scoped_models == (ScopedModelConfig(provider="local", model="qwen"),)
-    assert FileCredentialStore(tau_home / "credentials.json").get("openrouter") == (
+    assert FileCredentialStore(sigma_home / "credentials.json").get("openrouter") == (
         "stored-openrouter-key"
     )
 
@@ -9862,7 +9899,7 @@ async def test_tui_logout_removes_stored_api_key(
     tmp_path: Path,
 ) -> None:
     isolate_home(monkeypatch, tmp_path)
-    credential_path = tmp_path / ".tau" / "credentials.json"
+    credential_path = tmp_path / ".sigma" / "credentials.json"
     FileCredentialStore(credential_path).set("openai", "stored-openai-key")
     session = FakeSession()
     app = TauTuiApp(session)
@@ -9894,7 +9931,7 @@ async def test_tui_logout_removes_oauth_credential(
     tmp_path: Path,
 ) -> None:
     isolate_home(monkeypatch, tmp_path)
-    credential_path = tmp_path / ".tau" / "credentials.json"
+    credential_path = tmp_path / ".sigma" / "credentials.json"
     FileCredentialStore(credential_path).set_oauth(
         "openai-codex",
         OAuthCredential(
@@ -9931,7 +9968,7 @@ async def test_tui_logout_opens_stored_credential_provider_picker(
     tmp_path: Path,
 ) -> None:
     isolate_home(monkeypatch, tmp_path)
-    FileCredentialStore(tmp_path / ".tau" / "credentials.json").set("anthropic", "stored-key")
+    FileCredentialStore(tmp_path / ".sigma" / "credentials.json").set("anthropic", "stored-key")
     app = TauTuiApp(FakeSession())
 
     async with app.run_test() as pilot:
@@ -11634,13 +11671,12 @@ async def test_tui_resume_refreshes_context_after_session_swap() -> None:
 
 
 @pytest.mark.anyio
-async def test_tui_app_shows_startup_update_notice_first_in_bright_yellow() -> None:
+async def test_tui_app_shows_startup_alerts_before_notices_and_history() -> None:
     session = FakeSession(messages=[UserMessage(content="Earlier prompt")])
     app = TauTuiApp(
         session,
-        startup_update_notice="Tau 0.2.0 is available",
         startup_alerts=("Conflicting skills/prompts detected",),
-        startup_notices=("Tau updated to 0.2.0",),
+        startup_notices=("SIGMA updated to 0.2.0",),
     )
     notifications: list[tuple[str, str | None]] = []
 
@@ -11654,17 +11690,12 @@ async def test_tui_app_shows_startup_update_notice_first_in_bright_yellow() -> N
         await pilot.pause()
         transcript = app.query_one("#transcript", TranscriptView)
         assert [line.text for line in transcript.lines] == [
-            "Tau 0.2.0 is available",
             "Conflicting skills/prompts detected",
-            "Tau updated to 0.2.0",
+            "SIGMA updated to 0.2.0",
             "Earlier prompt",
         ]
         widgets = list(transcript.query(TranscriptMessageWidget))
-        update_widget = widgets[0]
-        assert update_widget.item.highlight == "update"
-        assert update_widget._role_style.border == "#ffff00"
-        assert update_widget._role_style.body == "bold #ffff00"
-        alert_widget = widgets[1]
+        alert_widget = widgets[0]
         assert alert_widget.item.highlight == "alert"
         assert alert_widget._role_style.border == TAU_DARK_THEME.error
         assert alert_widget._role_style.body == f"bold {TAU_DARK_THEME.error}"

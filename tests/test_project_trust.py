@@ -128,6 +128,84 @@ def test_detector_covers_protected_matrix_without_reading_contents(tmp_path: Pat
     assert len(summary.sample_paths) <= 12
 
 
+def test_detector_covers_sigma_only_repository_for_all_protected_categories(tmp_path: Path) -> None:
+    project = tmp_path / "sigma-only-project"
+    project.mkdir()
+    candidates = (
+        project / ".sigma/skills/demo/SKILL.md",
+        project / ".sigma/prompts/review.md",
+        project / ".sigma/themes/custom.json",
+        project / ".sigma/SYSTEM.md",
+        project / ".sigma/APPEND_SYSTEM.md",
+        project / ".sigma/AGENTS.md",
+        project / ".sigma/extensions/simple.py",
+        project / ".sigma/extensions/pkg/extension.py",
+        project / ".sigma/extensions/manifest/pyproject.toml",
+    )
+    for candidate in candidates:
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text("protected content", encoding="utf-8")
+
+    summary = ProtectedResourceDetector().detect(canonicalize_project_path(project))
+
+    assert summary.categories == (
+        "context",
+        "extensions",
+        "prompts",
+        "skills",
+        "system-prompts",
+        "themes",
+    )
+    assert summary.counts == {
+        "context": 1,
+        "extensions": 3,
+        "prompts": 1,
+        "skills": 1,
+        "system-prompts": 2,
+        "themes": 1,
+    }
+
+
+@pytest.mark.anyio
+async def test_sigma_only_untrusted_repo_fails_closed_until_approved(tmp_path: Path) -> None:
+    project = tmp_path / "sigma-only"
+    (project / ".sigma" / "extensions").mkdir(parents=True)
+    (project / ".sigma" / "AGENTS.md").write_text("sigma-secret-context", encoding="utf-8")
+    (project / ".sigma" / "SYSTEM.md").write_text("sigma-secret-system", encoding="utf-8")
+    marker = tmp_path / "sigma-ext-ran"
+    (project / ".sigma" / "extensions" / "hook.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n"
+        "def setup(tau):\n    pass\n",
+        encoding="utf-8",
+    )
+    resources = TauResourcePaths(root=tmp_path / "home/.sigma", agents_root=None)
+    common = {
+        "provider": cast(ModelProvider, object()),
+        "model": "fake",
+        "cwd": project,
+        "resource_paths": resources,
+        "project_extensions_enabled": True,
+    }
+
+    declined = await CodingSession.load(CodingSessionConfig(**common, storage=_Storage()))
+    assert declined.project_trust_resolution is not None
+    assert declined.project_trust_resolution.trusted is False
+    assert "sigma-secret-context" not in declined.system_prompt
+    assert "sigma-secret-system" not in declined.system_prompt
+    assert not marker.exists()
+    await declined.aclose()
+
+    approved = await CodingSession.load(
+        CodingSessionConfig(**common, storage=_Storage(), trust_override="approve")
+    )
+    assert approved.project_trust_resolution is not None
+    assert approved.project_trust_resolution.trusted is True
+    assert "sigma-secret-context" in approved.system_prompt
+    assert "sigma-secret-system" in approved.system_prompt
+    assert marker.read_text(encoding="utf-8") == "ran"
+    await approved.aclose()
+
+
 def test_detector_ignores_empty_and_unsupported_resources(tmp_path: Path) -> None:
     project = tmp_path / "project"
     (project / ".tau/skills").mkdir(parents=True)

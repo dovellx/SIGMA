@@ -19,6 +19,11 @@ from tau_coding.provider_config import (
     ProviderSettings,
     load_provider_settings,
 )
+from tau_coding.release_notes import (
+    ReleaseNoteSection,
+    ReleaseNotesEntry,
+    ReleaseNotesNotice,
+)
 from tau_coding.rendering import PrintOutputMode
 from tau_coding.resources import TauResourcePaths
 from tau_coding.skills import load_skills
@@ -29,13 +34,6 @@ from tau_coding.system_prompt import (
     format_system_prompt_inspection,
 )
 from tau_coding.tools import create_coding_tools
-from tau_coding.update_check import (
-    ReleaseNoteSection,
-    ReleaseNotesEntry,
-    ReleaseNotesNotice,
-    UpdateNotice,
-)
-from tau_coding.updater import UpdateResult
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -114,17 +112,36 @@ def test_version_command(monkeypatch: pytest.MonkeyPatch) -> None:
     result = CliRunner().invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert result.stdout.strip() == "tau 1.2.3"
+    assert result.stdout.strip() == "sigma 1.2.3"
+
+
+def test_version_command_falls_back_to_unknown_when_metadata_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tau_coding.version as version_module
+
+    def missing_distribution(name: str) -> str:
+        raise version_module.PackageNotFoundError(name)
+
+    monkeypatch.setattr(version_module, "version", missing_distribution)
+
+    result = CliRunner().invoke(app, ["--version"])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "sigma 0+unknown"
 
 
 def test_help_lists_system_prompt_options() -> None:
     result = CliRunner().invoke(app, ["--help"], env={"COLUMNS": "160"})
 
-    output = re.sub(r"\s+", "", _strip_ansi(result.output))
+    plain = _strip_ansi(result.output)
+    output = re.sub(r"\s+", "", plain)
     assert result.exit_code == 0
     assert "--system-promptTEXT_OR_PATH" in output
     assert "--append-system-promptTEXT_OR_PATH" in output
-    assert "tauinstallSOURCE[--force]" in output
+    assert "sigmainstallSOURCE[--force]" in output
+    assert "sigmaupdate--models" in output
+    assert "Upgrade Tau" not in plain
 
 
 def test_install_command_installs_extension(
@@ -167,7 +184,7 @@ def test_install_command_requires_exactly_one_source() -> None:
     result = CliRunner().invoke(app, ["install"])
 
     assert result.exit_code == 2
-    assert "Usage: tau install <source> [--force]" in _panel_text(result.output)
+    assert "Usage: sigma install <source> [--force]" in _panel_text(result.output)
 
 
 def test_prompt_inputs_resolve_files_literals_and_append_order(tmp_path: Path) -> None:
@@ -211,7 +228,6 @@ def test_unknown_user_prompt_path_is_forwarded_as_literal(
         calls.append((args[-2], args[-1]))  # type: ignore[arg-type]
 
     monkeypatch.setattr(Path, "expanduser", fail_for_unknown_user)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, [option, value, "--new-session"])
@@ -252,7 +268,6 @@ def test_system_prompt_flags_are_parsed_before_positional_prompt(
         calls.append((str(args[0]), args[-2], args[-1]))  # type: ignore[arg-type]
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(
@@ -304,7 +319,6 @@ def test_prompt_input_reports_path_inspection_error(
         tui_calls += 1
 
     monkeypatch.setattr(Path, "exists", fail_for_prompt_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(
@@ -331,7 +345,6 @@ def test_system_prompt_flags_forward_to_resumed_tui(
     async def fake_run_openai_tui(*args: object) -> None:
         calls.append((args[2], args[-2], args[-1]))  # type: ignore[arg-type]
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(
@@ -350,40 +363,53 @@ def test_system_prompt_flags_forward_to_resumed_tui(
     assert calls == [("session-1", "Resume base", "Resume append")]
 
 
-def test_version_command_does_not_check_for_updates(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_version_command_does_not_make_network_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tau_ai.http as tau_http
+
     monkeypatch.setattr(cli, "_current_version", lambda: "1.2.3")
     monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: (_ for _ in ()).throw(AssertionError("no update check")),
+        tau_http,
+        "get_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no network call")),
     )
 
     result = CliRunner().invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert result.stdout.strip() == "tau 1.2.3"
+    assert result.stdout.strip() == "sigma 1.2.3"
 
 
-def test_update_command_upgrades_without_startup_check(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bare_update_command_refuses_pypi_self_upgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    import tau_ai.http as tau_http
+
     monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: (_ for _ in ()).throw(AssertionError("no update check")),
+        subprocess,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no package manager call")),
     )
     monkeypatch.setattr(
-        cli,
-        "update_tau",
-        lambda: UpdateResult(
-            command=("uv", "tool", "install", "tau-ai@0.2.4"),
-            stdout="Updated tau-ai",
-        ),
+        tau_http,
+        "get_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no PyPI request")),
     )
 
     result = CliRunner().invoke(app, ["update"])
 
-    assert result.exit_code == 0
-    assert "Updated tau-ai" in result.stdout
-    assert "Tau update completed with: uv tool install tau-ai@0.2.4" in result.stdout
+    assert result.exit_code == 1
+    assert "removed in SIGMA" in result.stderr
+    assert "sigma update --models" in result.stderr
+    assert "source" in result.stderr
+
+
+def test_update_command_rejects_extra_invalid_arguments() -> None:
+    result = CliRunner().invoke(app, ["update", "foo"])
+
+    assert result.exit_code == 2
+    assert "Usage: sigma update --models" in _panel_text(result.output)
 
 
 def test_update_models_force_refreshes_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,42 +433,24 @@ def test_update_models_force_refreshes_catalog(monkeypatch: pytest.MonkeyPatch) 
     assert "Model catalogs refreshed: 42 models" in result.stdout
 
 
-def test_update_command_reports_windows_handoff_without_claiming_completion(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        cli,
-        "update_tau",
-        lambda: UpdateResult(
-            command=("uv", "tool", "install", "tau-ai@0.2.4"),
-            stdout="Tau update is scheduled and will start after this process exits.",
-            deferred=True,
-        ),
-    )
+def test_update_models_reports_refresh_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail_refresh(*, force: bool) -> cli.ModelsDevRefreshResult:
+        del force
+        raise cli.ModelsDevRefreshError("catalog refresh failed")
 
-    result = CliRunner().invoke(app, ["update"])
+    monkeypatch.setattr(cli, "refresh_models_dev_catalog", fail_refresh)
 
-    assert result.exit_code == 0
-    assert "scheduled" in result.stdout
-    assert "Tau update handed off with:" in result.stdout
-    assert "Tau update completed" not in result.stdout
-
-
-def test_update_command_reports_installer_failures(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        cli,
-        "update_tau",
-        lambda: UpdateResult(command=None, failures=("uv: not found", "pipx: not found")),
-    )
-
-    result = CliRunner().invoke(app, ["update"])
+    result = CliRunner().invoke(app, ["update", "--models"])
 
     assert result.exit_code == 1
-    assert "Could not safely update Tau" in result.stderr
-    assert "uv: not found" in result.stderr
+    assert "catalog refresh failed" in result.stderr
 
 
-def test_print_mode_writes_update_notice_to_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_print_mode_makes_no_pypi_update_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tau_ai.http as tau_http
+
     async def fake_run_openai_print_mode(
         prompt: str,
         model: str | None,
@@ -455,48 +463,28 @@ def test_print_mode_writes_update_notice_to_stderr(monkeypatch: pytest.MonkeyPat
         return True
 
     monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: UpdateNotice(current_version="0.1.0", latest_version="0.2.0"),
+        tau_http,
+        "get_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no PyPI request")),
     )
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["-p", "hello"])
 
     assert result.exit_code == 0
-    assert "Tau 0.2.0 is available (installed: 0.1.0)" in result.stderr
-
-
-def test_json_print_mode_suppresses_update_notice(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_run_openai_print_mode(
-        prompt: str,
-        model: str | None,
-        cwd: Path,
-        output: PrintOutputMode,
-        provider_name: str | None,
-        *extra: object,
-    ) -> bool:
-        del prompt, model, cwd, output, provider_name, extra
-        return True
-
-    monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: UpdateNotice(current_version="0.1.0", latest_version="0.2.0"),
-    )
-    monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
-
-    result = CliRunner().invoke(app, ["-p", "--mode", "json", "hello"])
-
-    assert result.exit_code == 0
     assert result.stderr == ""
+    assert not (tmp_path / ".sigma" / "cache" / "update-check.json").exists()
 
 
-def test_utility_command_does_not_check_for_updates(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_utility_command_makes_no_pypi_update_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tau_ai.http as tau_http
+
     monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: (_ for _ in ()).throw(AssertionError("no update check")),
+        tau_http,
+        "get_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no PyPI request")),
     )
     monkeypatch.setattr(cli.SessionManager, "list_sessions", lambda self: [])
 
@@ -504,6 +492,7 @@ def test_utility_command_does_not_check_for_updates(monkeypatch: pytest.MonkeyPa
 
     assert result.exit_code == 0
     assert "No sessions found." in result.stdout
+    assert not (tmp_path / ".sigma" / "cache" / "update-check.json").exists()
 
 
 def test_cli_without_prompt_invokes_tui_runner(
@@ -519,10 +508,9 @@ def test_cli_without_prompt_invokes_tui_runner(
         provider_name: str | None,
         auto_compact_token_threshold: int | None,
         initial_prompt: str | None,
-        update_notice: object | None = None,
         *extra: object,
     ) -> None:
-        del update_notice, extra
+        del extra
         calls.append(
             (
                 model,
@@ -536,68 +524,12 @@ def test_cli_without_prompt_invokes_tui_runner(
         )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, [])
 
     assert result.exit_code == 0
     assert calls == [(None, tmp_path, None, False, None, None, None)]
-
-
-def test_tui_startup_does_not_wait_for_pypi_update_check(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    notices: list[object] = []
-
-    async def fake_run_openai_tui(*args: object, **kwargs: object) -> None:
-        del kwargs
-        notices.append(args[7])
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: (_ for _ in ()).throw(AssertionError("no blocking update check")),
-    )
-    monkeypatch.setattr(
-        cli,
-        "cached_update_notice",
-        lambda version: (UpdateNotice(current_version=version, latest_version="9.9.9"), False),
-    )
-    monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
-
-    result = CliRunner().invoke(app, [])
-
-    assert result.exit_code == 0
-    assert [getattr(notice, "latest_version", None) for notice in notices] == ["9.9.9"]
-
-
-@pytest.mark.anyio
-async def test_run_openai_tui_defers_due_update_check_to_the_app(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    deferred_checks: list[object] = []
-    monkeypatch.setattr(cli, "_require_interactive_terminal", lambda: None)
-
-    async def fake_run_tui_app(**kwargs: object) -> None:
-        deferred_checks.append(kwargs["deferred_startup_update_notice"])
-
-    monkeypatch.setattr(cli, "run_tui_app", fake_run_tui_app)
-    monkeypatch.setattr(cli, "startup_release_notes_notice", lambda version: None)
-    monkeypatch.setattr(cli, "_current_version", lambda: "0.1.0")
-    monkeypatch.setattr(cli, "cached_update_notice", lambda version: (None, True))
-    monkeypatch.setattr(
-        cli,
-        "_startup_update_notice",
-        lambda: UpdateNotice(current_version="0.1.0", latest_version="0.2.0"),
-    )
-
-    await cli.run_openai_tui(model=None, cwd=tmp_path)
-
-    [check] = deferred_checks
-    assert callable(check)
-    assert check() == UpdateNotice(current_version="0.1.0", latest_version="0.2.0").message
 
 
 def test_cli_prints_resume_hint_after_tui_exit(
@@ -608,13 +540,12 @@ def test_cli_prints_resume_hint_after_tui_exit(
         return "session-123"
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, [])
 
     assert result.exit_code == 0
-    assert result.stdout == "To resume this session: tau --session session-123\n"
+    assert result.stdout == "To resume this session: sigma --session session-123\n"
 
 
 def test_cli_suppresses_resume_hint_without_persisted_session(
@@ -624,7 +555,6 @@ def test_cli_suppresses_resume_hint_without_persisted_session(
         del args, kwargs
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, [])
@@ -646,10 +576,9 @@ def test_cli_positional_prompt_invokes_tui_runner(
         provider_name: str | None,
         auto_compact_token_threshold: int | None,
         initial_prompt: str | None,
-        update_notice: object | None = None,
         *extra: object,
     ) -> None:
-        del update_notice, extra
+        del extra
         calls.append(
             (
                 model,
@@ -663,7 +592,6 @@ def test_cli_positional_prompt_invokes_tui_runner(
         )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, ["explain this repo"])
@@ -673,19 +601,26 @@ def test_cli_positional_prompt_invokes_tui_runner(
 
 
 @pytest.mark.anyio
-async def test_run_openai_tui_combines_release_notes_and_update_notice(
+async def test_run_openai_tui_passes_offline_release_notes_without_pypi_check(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    calls: list[tuple[str | None, tuple[str, ...], str | None, str | None]] = []
+    import tau_ai.http as tau_http
+
+    calls: list[tuple[tuple[str, ...], str | None, str | None, set[str]]] = []
     monkeypatch.setattr(cli, "_require_interactive_terminal", lambda: None)
+    monkeypatch.setattr(
+        tau_http,
+        "get_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no PyPI request")),
+    )
 
     async def fake_run_tui_app(**kwargs: object) -> None:
         calls.append(  # type: ignore[arg-type]
             (
-                kwargs["startup_update_notice"],
                 kwargs["startup_notices"],
                 kwargs["custom_system_prompt"],
                 kwargs["append_system_prompt"],
+                set(kwargs),
             )
         )
 
@@ -710,19 +645,17 @@ async def test_run_openai_tui_combines_release_notes_and_update_notice(
     await cli.run_openai_tui(
         model=None,
         cwd=tmp_path,
-        update_notice=UpdateNotice(current_version="0.1.2", latest_version="0.1.3"),
         custom_system_prompt="Custom base",
         append_system_prompt="Custom append",
     )
 
-    assert calls == [
-        (
-            "Tau 0.1.3 is available (installed: 0.1.2). Run `tau update` to upgrade.",
-            ("Tau updated to 0.1.2\n\n**New**\n- Release note",),
-            "Custom base",
-            "Custom append",
-        )
-    ]
+    assert len(calls) == 1
+    startup_notices, custom_prompt, append_prompt, kwarg_names = calls[0]
+    assert startup_notices == ("SIGMA updated to 0.1.2\n\n**New**\n- Release note",)
+    assert custom_prompt == "Custom base"
+    assert append_prompt == "Custom append"
+    assert "startup_update_notice" not in kwarg_names
+    assert "deferred_startup_update_notice" not in kwarg_names
 
 
 @pytest.mark.anyio
@@ -1141,7 +1074,6 @@ def test_print_mode_passes_exact_session_id_without_changing_output(
         calls.append(session_id)
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(
@@ -1191,7 +1123,6 @@ def test_print_mode_passes_session_id_for_resume(monkeypatch: pytest.MonkeyPatch
         calls.append((prompt, resume_session_id))
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["--print", "--session", "session-123", "follow up"])
@@ -1394,7 +1325,6 @@ def test_cli_exits_nonzero_when_print_mode_fails(monkeypatch: pytest.MonkeyPatch
     ) -> bool:
         return False
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["-p", "hello"])
@@ -1415,10 +1345,9 @@ def test_default_tui_invokes_tui_runner_with_flags(
         provider_name: str | None,
         auto_compact_token_threshold: int | None,
         initial_prompt: str | None,
-        update_notice: object | None = None,
         *extra: object,
     ) -> None:
-        del update_notice, extra
+        del extra
         calls.append(
             (
                 model,
@@ -1431,7 +1360,6 @@ def test_default_tui_invokes_tui_runner_with_flags(
             )
         )
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(
@@ -1527,7 +1455,6 @@ def test_mode_flag_alone_triggers_print_mode(monkeypatch: pytest.MonkeyPatch) ->
         calls.append((prompt, output))
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["--mode", "json", "hello"])
@@ -1540,7 +1467,7 @@ def test_print_mode_requires_a_prompt() -> None:
     result = CliRunner().invoke(app, ["-p"])
 
     assert result.exit_code != 0
-    assert "Usage: tau --print" in _strip_ansi(result.output)
+    assert "Usage: sigma --print" in _strip_ansi(result.output)
 
 
 def test_print_mode_merges_piped_stdin_into_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1558,7 +1485,6 @@ def test_print_mode_merges_piped_stdin_into_prompt(monkeypatch: pytest.MonkeyPat
         calls.append(prompt)
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["-p", "Summarize"], input="piped content\n")
@@ -1582,7 +1508,6 @@ def test_print_mode_accepts_stdin_only_prompt(monkeypatch: pytest.MonkeyPatch) -
         calls.append(prompt)
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["-p"], input="piped content\n")
@@ -1626,7 +1551,7 @@ def test_version_short_flag_prints_version() -> None:
     result = CliRunner().invoke(app, ["-v"])
 
     assert result.exit_code == 0
-    assert result.stdout.startswith("tau ")
+    assert result.stdout.startswith("sigma ")
 
 
 def _constrained_provider_settings() -> ProviderSettings:
@@ -1682,7 +1607,6 @@ def test_tui_surfaces_bad_model_as_clean_error(
     settings = _constrained_provider_settings()
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "load_provider_settings", lambda *args, **kwargs: settings)
     monkeypatch.setattr(tui_app, "load_provider_settings", lambda *args, **kwargs: settings)
 
@@ -1712,7 +1636,6 @@ def test_print_mode_surfaces_bad_model_as_clean_error(
     settings = _constrained_provider_settings()
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "load_provider_settings", lambda *args, **kwargs: settings)
     monkeypatch.setattr(tui_app, "load_provider_settings", lambda *args, **kwargs: settings)
 
@@ -1981,7 +1904,7 @@ def test_setup_command_writes_provider_settings(
         ],
     )
 
-    settings = load_provider_settings(TauPaths(home=tmp_path / ".tau"))
+    settings = load_provider_settings(TauPaths(home=tmp_path / ".sigma"))
     provider = settings.get_provider("local")
     assert result.exit_code == 0
     assert "Saved provider 'local'" in result.stdout
@@ -1992,6 +1915,31 @@ def test_setup_command_writes_provider_settings(
     assert provider.timeout_seconds == 120
     assert provider.max_retries == 2
     assert provider.max_retry_delay_seconds == 0.5
+
+
+def test_relative_sigma_home_reports_actionable_cli_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIGMA_HOME", ".sigma-personal")
+
+    result = CliRunner().invoke(app, ["providers"])
+
+    assert result.exit_code == 2
+    assert "Invalid value for SIGMA_HOME" in result.stderr
+    assert "must be an absolute path" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_unknown_user_sigma_home_reports_actionable_cli_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIGMA_HOME", "~sigma-review-user-that-does-not-exist-728/.sigma")
+
+    result = CliRunner().invoke(app, ["providers"])
+
+    assert result.exit_code == 2
+    assert "Invalid value for SIGMA_HOME" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_relative_tau_home_reports_actionable_cli_error(
@@ -2045,6 +1993,7 @@ def test_setup_command_writes_only_to_configured_tau_home(
     assert result.exit_code == 0
     assert (tau_home / "catalog.toml").exists()
     assert (tau_home / "providers.json").exists()
+    assert not (tmp_path / ".sigma").exists()
     assert not (tmp_path / ".tau").exists()
     assert load_provider_settings(TauPaths(home=tau_home)).default_provider == "local"
 
@@ -2070,7 +2019,7 @@ def test_setup_command_warns_when_api_key_env_is_missing(
     )
 
     assert result.exit_code == 0
-    assert "Set MISSING_API_KEY before running Tau with this provider." in result.stderr
+    assert "Set MISSING_API_KEY before running SIGMA with this provider." in result.stderr
 
 
 @pytest.mark.parametrize("output", [PrintOutputMode.json, PrintOutputMode.transcript])
@@ -2105,7 +2054,6 @@ def test_thinking_flag_forwards_to_tui_runner(monkeypatch: pytest.MonkeyPatch) -
     async def fake_run_openai_tui(*args: object, **kwargs: object) -> None:
         calls.append(kwargs.get("thinking_level_override"))
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, ["--thinking", "high", "--new-session"])
@@ -2121,7 +2069,6 @@ def test_thinking_flag_forwards_to_print_mode_runner(monkeypatch: pytest.MonkeyP
         calls.append(kwargs.get("thinking_level_override"))
         return True
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_print_mode", fake_run_openai_print_mode)
 
     result = CliRunner().invoke(app, ["--print", "-t", "low", "hello"])
@@ -2148,7 +2095,6 @@ def test_thinking_flag_rejects_invalid_level(monkeypatch: pytest.MonkeyPatch) ->
     async def fake_run_openai_tui(*args: object, **kwargs: object) -> None:
         raise AssertionError("TUI must not start for an invalid thinking level")
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, ["--thinking", "maximum", "--new-session"])
@@ -2165,7 +2111,6 @@ def test_thinking_flag_accepts_case_insensitive_values(
     async def fake_run_openai_tui(*args: object, **kwargs: object) -> None:
         calls.append(kwargs.get("thinking_level_override"))
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, ["-t", "HIGH", "--new-session"])
@@ -2180,7 +2125,6 @@ def test_thinking_flag_absent_forwards_none(monkeypatch: pytest.MonkeyPatch) -> 
     async def fake_run_openai_tui(*args: object, **kwargs: object) -> None:
         calls.append(kwargs.get("thinking_level_override"))
 
-    monkeypatch.setattr(cli, "_startup_update_notice", lambda: None)
     monkeypatch.setattr(cli, "run_openai_tui", fake_run_openai_tui)
 
     result = CliRunner().invoke(app, ["--new-session"])

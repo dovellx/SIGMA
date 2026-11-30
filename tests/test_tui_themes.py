@@ -388,9 +388,40 @@ def test_tool_result_accents_derive_from_theme() -> None:
 
 
 def test_resource_paths_expose_theme_dirs(tmp_path: Path) -> None:
-    paths = TauResourcePaths(root=tmp_path / ".tau", cwd=tmp_path / "project")
+    paths = TauResourcePaths(root=tmp_path / ".sigma", cwd=tmp_path / "project")
 
     assert paths.themes_dirs == (
-        tmp_path / ".tau" / "themes",
+        tmp_path / ".sigma" / "themes",
         tmp_path / "project" / ".tau" / "themes",
+        tmp_path / "project" / ".sigma" / "themes",
     )
+
+
+def test_sigma_project_themes_override_tau_and_user_themes(tmp_path: Path) -> None:
+    paths = TauResourcePaths(root=tmp_path / ".sigma", cwd=tmp_path / "project")
+    user_theme = _theme_data(name="midnight")
+    user_theme["colors"]["accent"] = "#111111"
+    tau_theme = _theme_data(name="midnight")
+    tau_theme["colors"]["accent"] = "#222222"
+    sigma_theme = _theme_data(name="midnight")
+    sigma_theme["colors"]["accent"] = "#333333"
+    _write_theme(tmp_path / ".sigma" / "themes", "midnight.json", user_theme)
+    _write_theme(tmp_path / "project" / ".tau" / "themes", "midnight.json", tau_theme)
+    _write_theme(tmp_path / "project" / ".sigma" / "themes", "midnight.json", sigma_theme)
+
+    themes, diagnostics = load_custom_tui_themes(paths.themes_dirs)
+
+    assert themes["midnight"].accent == "#333333"
+    assert sum(1 for diagnostic in diagnostics if diagnostic.kind == "collision") == 2
+
+
+def test_legacy_tau_project_themes_load_when_sigma_absent(tmp_path: Path) -> None:
+    paths = TauResourcePaths(root=tmp_path / ".sigma", cwd=tmp_path / "project")
+    tau_theme = _theme_data(name="legacy")
+    tau_theme["colors"]["accent"] = "#444444"
+    _write_theme(tmp_path / "project" / ".tau" / "themes", "legacy.json", tau_theme)
+
+    themes, diagnostics = load_custom_tui_themes(paths.themes_dirs)
+
+    assert themes["legacy"].accent == "#444444"
+    assert diagnostics == []

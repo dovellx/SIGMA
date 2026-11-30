@@ -69,7 +69,8 @@ request without duplicating a naturally scheduled request. Error/aborted and
 turn-limit exits remain terminal regardless of the decision. Callback failures
 propagate. `AgentTurnContext` exposes `message`, `tool_results`, `messages`, and
 `new_messages`; its transcript tuples are shallow snapshots, not mutable-list
-access or deep copies. See `website/content/internals/agent-loop.md` and
-`dev-notes/tool-turn-finalization.md` for examples and tests.
+access or deep copies. See `dev-notes/tool-turn-finalization.md` for historical
+examples and tests.
 
-In a Tau checkout, read `AGENTS.md`, `website/content/internals/architecture.md`, and relevant `dev-notes/architecture/` documents before broad architectural changes.
+In a SIGMA checkout, read `AGENTS.md`, `openspec/specs/`, and relevant archived
+`dev-notes/architecture/` documents before broad architectural changes.

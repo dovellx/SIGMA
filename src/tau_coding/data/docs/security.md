@@ -18,7 +18,7 @@ project-trust decision, remains available with `--no-extensions`, and never
 creates a project trust prompt. Its provider/backend definitions are owned by
 the active extension-runtime generation. Endpoint settings and allowlisted model
 snapshots are user-level integration state, not project inputs; they live under
-`~/.tau/state/extensions/llama.cpp.json`.
+`~/.sigma/state/extensions/llama.cpp.json`.
 
 After the user confirms a backend, `/local` probes only the endpoint they
 entered, saved, supplied through `LLAMA_BASE_URL`, or accepted as the default. It

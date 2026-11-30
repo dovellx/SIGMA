@@ -89,7 +89,7 @@ class ChatItem:
     details: dict[str, JSONValue] | None = None
     system_prompt: bool = False
     system_prompt_sources: tuple[SystemPromptSource, ...] | None = None
-    highlight: Literal["alert", "update"] | None = None
+    highlight: Literal["alert"] | None = None
 
 
 @dataclass(slots=True)
@@ -148,7 +148,7 @@ class TuiState:
         details: dict[str, JSONValue] | None = None,
         system_prompt: bool = False,
         system_prompt_sources: tuple[SystemPromptSource, ...] | None = None,
-        highlight: Literal["alert", "update"] | None = None,
+        highlight: Literal["alert"] | None = None,
     ) -> None:
         """Append a transcript item."""
         item = ChatItem(

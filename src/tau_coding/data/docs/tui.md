@@ -40,7 +40,7 @@ catalog refresh does not prevent either picker from opening or interrupt the
 committed provider. Model selections and thinking
 changes in the TUI update immediately, but only the final selection is recorded
 in session history before the next accepted user message. Unsent selections are
-lost on restart and do not update defaults for future sessions. Use `tau update --models` for
+lost on restart and do not update defaults for future sessions. Use `sigma update --models` for
 forced public-catalog revalidation or `TAU_OFFLINE=1` to disable catalog network
 access.
 
@@ -48,7 +48,7 @@ access.
 
 Use `/sidebar` to toggle the detailed session sidebar for the current TUI
 session. It preserves a configured `left` or `right` position and never writes
-`~/.tau/tui.json`; the choice is forgotten when Tau restarts. When
+`~/.sigma/tui.json`; the choice is forgotten when SIGMA restarts. When
 `sidebar_position` is `"off"`, an explicit show temporarily uses the default
 right position.
 

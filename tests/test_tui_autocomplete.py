@@ -493,6 +493,27 @@ def test_file_reference_completion_includes_dotfiles_and_dot_directories(
     }
 
 
+def test_file_reference_completion_skips_sigma_and_tau_directories(tmp_path: Path) -> None:
+    (tmp_path / ".sigma").mkdir()
+    (tmp_path / ".sigma" / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".tau").mkdir()
+    (tmp_path / ".tau" / "notes.md").write_text("notes\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+
+    state = build_completion_state(
+        "inspect @",
+        command_registry=create_default_command_registry(),
+        skills=(),
+        prompt_templates=(),
+        cwd=tmp_path,
+    )
+
+    displays = {item.display for item in state.items}
+    assert "@src/main.py" in displays
+    assert not any(".sigma" in display or ".tau" in display for display in displays)
+
+
 def test_file_reference_completion_reaches_outside_workspace_with_parent_path(
     tmp_path: Path,
 ) -> None:

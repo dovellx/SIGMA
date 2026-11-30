@@ -1777,7 +1777,7 @@ def _split_rich_style_colors(style: str) -> tuple[str | None, str | None]:
 
 def _use_plain_transcript_body(item: ChatItem) -> bool:
     """Return whether a transcript item can use fast selectable plain text."""
-    return item.highlight in {"alert", "update"} or item.role in {
+    return item.highlight == "alert" or item.role in {
         "user",
         "tool",
         "skill",
@@ -2336,8 +2336,6 @@ def render_chat_item(
 def _chat_item_role_style(item: ChatItem, theme: TuiTheme) -> TuiRoleStyle:
     if item.highlight == "alert":
         return TuiRoleStyle(border=theme.error, body=f"bold {theme.error}")
-    if item.highlight == "update":
-        return TuiRoleStyle(border="#ffff00", body="bold #ffff00")
     if item.role == "tool" and item.tool_result_text:
         if item.tool_result_text.startswith("✓"):
             return TuiRoleStyle(border=theme.success, body=theme.role_styles["tool"].body)
@@ -3217,14 +3215,18 @@ def _grouped_sidebar_file_widgets[SidebarResource: (Skill, PromptTemplate)](
 
 def _resource_origin_sort_key(origin: str) -> tuple[int, str]:
     precedence = {
+        "~/.sigma/skills": 0,
         "~/.tau/skills": 0,
         "~/.agents/skills": 1,
         "./.tau/skills": 2,
         "./.agents/skills": 3,
+        "./.sigma/skills": 4,
+        "~/.sigma/prompts": 0,
         "~/.tau/prompts": 0,
         "~/.agents/prompts": 1,
         "./.tau/prompts": 2,
         "./.agents/prompts": 3,
+        "./.sigma/prompts": 4,
     }
     return precedence.get(origin, len(precedence)), origin
 
@@ -3276,12 +3278,15 @@ def _grouped_resource_names(
     theme: TuiTheme,
 ) -> Text:
     origin_precedence = {
+        f"~/.sigma/{directory}": 0,
+        f"~/.tau/{directory}": 0,
         f"~/.agents/{directory}": 1,
         f"./.tau/{directory}": 2,
         f"./.agents/{directory}": 3,
+        f"./.sigma/{directory}": 4,
     }
-    # The remaining origin is the configurable user Tau home. Its rendered
-    # path may be ~/.tau, another path beneath ~, or an absolute path.
+    # Any remaining origin is a configurable user SIGMA/Tau home (for example
+    # ~/.sigma, ~/.tau, another path beneath ~, or an absolute path).
     ordered_origins = sorted(
         grouped,
         key=lambda origin: (origin_precedence.get(origin, 0), origin),

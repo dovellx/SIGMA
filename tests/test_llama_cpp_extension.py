@@ -929,7 +929,7 @@ async def test_tui_explicit_dynamic_startup_uses_cached_state_during_downtime(
     from tau_coding.tui import app as tui_app
 
     isolate_home(monkeypatch, tmp_path)
-    paths = TauPaths(home=tmp_path / ".tau", agents_home=tmp_path / ".agents")
+    paths = TauPaths(home=tmp_path / ".sigma", agents_home=tmp_path / ".agents")
     LlamaCppStateStore(paths=paths).save(_state())
     project = tmp_path / "project"
     project.mkdir()

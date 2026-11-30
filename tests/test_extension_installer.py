@@ -49,6 +49,26 @@ def test_install_local_package_copies_manifest_layout(tmp_path: Path) -> None:
     assert diagnostics == ()
 
 
+def test_install_local_package_supports_tool_sigma_manifest(tmp_path: Path) -> None:
+    source = tmp_path / "sigma-extension"
+    entry = source / "src" / "sigma_extension" / "extension.py"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("def setup(tau):\n    pass\n", encoding="utf-8")
+    (source / "pyproject.toml").write_text(
+        '[tool.sigma]\nextensions = ["src/sigma_extension/extension.py"]\n',
+        encoding="utf-8",
+    )
+    extensions_dir = tmp_path / "home" / "extensions"
+
+    destination = install_extension(str(source), extensions_dir=extensions_dir)
+
+    assert (destination / "src" / "sigma_extension" / "extension.py").is_file()
+    paths = TauResourcePaths(root=tmp_path / "home", cwd=tmp_path)
+    discovered, diagnostics = discover_extensions(paths)
+    assert [item.name for item in discovered] == ["sigma_extension"]
+    assert diagnostics == ()
+
+
 @pytest.mark.parametrize("nested_entry", ["one.py", "nested/extension.py"])
 def test_install_rejects_directory_that_would_not_be_auto_discovered(
     tmp_path: Path, nested_entry: str

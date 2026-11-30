@@ -1,4 +1,4 @@
-"""Canonical filesystem paths for Tau user and project data."""
+"""Canonical filesystem paths for SIGMA user and project data."""
 
 from __future__ import annotations
 
@@ -9,33 +9,37 @@ from os import environ
 from pathlib import Path
 
 
-def _default_tau_home() -> Path:
-    """Return the configured Tau home, falling back to ``~/.tau``."""
-    value = environ.get("TAU_HOME")
-    if value is None or value == "":
-        return Path.home() / ".tau"
-
+def _resolve_home_env(env_var: str, value: str) -> Path:
     try:
         path = Path(value).expanduser()
     except RuntimeError as exc:
         raise ValueError(
-            "TAU_HOME could not expand '~'; use an absolute path or an existing user home"
+            f"{env_var} could not expand '~'; use an absolute path or an existing user home"
         ) from exc
     if not path.is_absolute():
-        raise ValueError("TAU_HOME must be an absolute path after '~' expansion")
+        raise ValueError(f"{env_var} must be an absolute path after '~' expansion")
     return path
+
+
+def _default_sigma_home() -> Path:
+    """Return the configured SIGMA home (``SIGMA_HOME`` > ``TAU_HOME`` > ``~/.sigma``)."""
+    for env_var in ("SIGMA_HOME", "TAU_HOME"):
+        value = environ.get(env_var)
+        if value is not None and value != "":
+            return _resolve_home_env(env_var, value)
+    return Path.home() / ".sigma"
 
 
 @dataclass(frozen=True, slots=True)
 class TauPaths:
-    """Resolved Tau filesystem locations.
+    """Resolved SIGMA filesystem locations.
 
-    Tau keeps durable application data under ``TAU_HOME`` (``~/.tau`` by
-    default) while also loading project-local resources from the active working
-    directory.
+    SIGMA keeps durable application data under ``SIGMA_HOME`` (falling back to
+    ``TAU_HOME``, then ``~/.sigma`` by default) while also loading project-local
+    resources from the active working directory.
     """
 
-    home: Path = field(default_factory=_default_tau_home)
+    home: Path = field(default_factory=_default_sigma_home)
     agents_home: Path = field(default_factory=lambda: Path.home() / ".agents")
 
     @property
@@ -108,8 +112,12 @@ class TauPaths:
         """Return the user-level `.agents/prompts` directory."""
         return self.agents_home / "prompts"
 
+    def project_sigma_dir(self, cwd: Path) -> Path:
+        """Return the project-local SIGMA resource directory."""
+        return cwd / ".sigma"
+
     def project_tau_dir(self, cwd: Path) -> Path:
-        """Return the project-local Tau resource directory."""
+        """Return the legacy project-local Tau resource directory."""
         return cwd / ".tau"
 
     def project_agents_dir(self, cwd: Path) -> Path:
@@ -117,16 +125,36 @@ class TauPaths:
         return cwd / ".agents"
 
     def project_skills_dir(self, cwd: Path) -> Path:
-        """Return the project-local Tau skills directory."""
-        return self.project_tau_dir(cwd) / "skills"
+        """Return the project-local SIGMA skills directory."""
+        return self.project_sigma_dir(cwd) / "skills"
 
     def project_prompts_dir(self, cwd: Path) -> Path:
-        """Return the project-local Tau prompt templates directory."""
-        return self.project_tau_dir(cwd) / "prompts"
+        """Return the project-local SIGMA prompt templates directory."""
+        return self.project_sigma_dir(cwd) / "prompts"
 
     def project_themes_dir(self, cwd: Path) -> Path:
-        """Return the project-local Tau TUI themes directory."""
+        """Return the project-local SIGMA TUI themes directory."""
+        return self.project_sigma_dir(cwd) / "themes"
+
+    def project_extensions_dir(self, cwd: Path) -> Path:
+        """Return the project-local SIGMA extensions directory."""
+        return self.project_sigma_dir(cwd) / "extensions"
+
+    def project_tau_skills_dir(self, cwd: Path) -> Path:
+        """Return the legacy project-local `.tau/skills` directory."""
+        return self.project_tau_dir(cwd) / "skills"
+
+    def project_tau_prompts_dir(self, cwd: Path) -> Path:
+        """Return the legacy project-local `.tau/prompts` directory."""
+        return self.project_tau_dir(cwd) / "prompts"
+
+    def project_tau_themes_dir(self, cwd: Path) -> Path:
+        """Return the legacy project-local `.tau/themes` directory."""
         return self.project_tau_dir(cwd) / "themes"
+
+    def project_tau_extensions_dir(self, cwd: Path) -> Path:
+        """Return the legacy project-local `.tau/extensions` directory."""
+        return self.project_tau_dir(cwd) / "extensions"
 
     def project_agents_skills_dir(self, cwd: Path) -> Path:
         """Return the project-local `.agents/skills` directory."""

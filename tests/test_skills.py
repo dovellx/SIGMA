@@ -119,6 +119,33 @@ def test_load_skills_with_diagnostics_reports_overrides(tmp_path: Path) -> None:
     assert override_diagnostics[0].name == "review"
 
 
+def test_project_sigma_skill_overrides_tau_and_agents_skills(tmp_path: Path) -> None:
+    sigma_home = tmp_path / "home" / ".sigma"
+    agents_home = tmp_path / "home" / ".agents"
+    cwd = tmp_path / "project"
+    for directory, heading in (
+        (sigma_home / "skills" / "demo", "# User Demo"),
+        (cwd / ".tau" / "skills" / "demo", "# Tau Demo"),
+        (cwd / ".agents" / "skills" / "demo", "# Agents Demo"),
+        (cwd / ".sigma" / "skills" / "demo", "# Sigma Demo"),
+    ):
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(heading, encoding="utf-8")
+
+    skills, diagnostics = load_skills_with_diagnostics(
+        TauResourcePaths(root=sigma_home, agents_root=agents_home, cwd=cwd)
+    )
+
+    demo = next(skill for skill in skills if skill.name == "demo")
+    assert demo.path == cwd / ".sigma" / "skills" / "demo" / "SKILL.md"
+    assert demo.description == "Sigma Demo"
+    override_diagnostics = [
+        d for d in diagnostics if "overrides lower-precedence resource" in d.message
+    ]
+    assert len(override_diagnostics) == 3
+    assert override_diagnostics[-1].path == cwd / ".sigma" / "skills" / "demo" / "SKILL.md"
+
+
 def test_load_skills_with_diagnostics_reports_bare_md_migration_hint(
     tmp_path: Path,
 ) -> None:

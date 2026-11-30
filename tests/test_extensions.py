@@ -215,6 +215,64 @@ def test_duplicate_extension_names_prefer_first_loaded(tmp_path: Path) -> None:
     assert any("duplicate extension name" in diag.message for diag in diagnostics)
 
 
+def test_sigma_project_extensions_shadow_tau_and_user_extensions(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    assert paths.cwd is not None
+    sigma_ext_dir = paths.cwd / ".sigma" / "extensions"
+    tau_ext_dir = paths.cwd / ".tau" / "extensions"
+    user_ext_dir = _user_extensions_dir(paths)
+    _write_extension(user_ext_dir, "dup", "def setup(tau):\n    pass\n")
+    _write_extension(tau_ext_dir, "dup", "def setup(tau):\n    pass\n")
+    _write_extension(sigma_ext_dir, "dup", "def setup(tau):\n    pass\n")
+
+    discovered, diagnostics = discover_extensions(paths, include_project_dir=True)
+
+    assert len(discovered) == 1
+    assert discovered[0].path == sigma_ext_dir / "dup.py"
+    assert discovered[0].source == "project"
+    assert sum(1 for diag in diagnostics if "duplicate extension name" in diag.message) == 2
+
+
+def test_manifest_supports_tool_sigma_and_prefers_sigma_over_tau(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    repo = tmp_path / "repo"
+    sigma_entry = repo / "src" / "sigma_ext" / "extension.py"
+    sigma_entry.parent.mkdir(parents=True)
+    sigma_entry.write_text("def setup(tau):\n    pass\n", encoding="utf-8")
+    tau_entry = repo / "src" / "tau_ext" / "extension.py"
+    tau_entry.parent.mkdir(parents=True)
+    tau_entry.write_text("def setup(tau):\n    pass\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text(
+        '[tool.sigma]\nextensions = ["src/sigma_ext/extension.py"]\n'
+        '[tool.tau]\nextensions = ["src/tau_ext/extension.py"]\n',
+        encoding="utf-8",
+    )
+
+    discovered, diagnostics = discover_extensions(
+        paths, extra_paths=(repo,), include_resource_dirs=False
+    )
+
+    assert [entry.name for entry in discovered] == ["sigma_ext"]
+    assert discovered[0].path == sigma_entry
+    assert diagnostics == ()
+
+
+def test_manifest_invalid_sigma_declaration_reports_sigma_key(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text("[tool.sigma]\nextensions = 42\n", encoding="utf-8")
+
+    discovered, diagnostics = discover_extensions(
+        paths, extra_paths=(repo,), include_resource_dirs=False
+    )
+
+    assert discovered == ()
+    assert any(
+        diag.severity == "error" and "tool.sigma.extensions" in diag.message for diag in diagnostics
+    )
+
+
 def test_explicit_extension_paths_load_even_with_discovery_disabled(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     _write_extension(_user_extensions_dir(paths), "skipped", "def setup(tau):\n    pass\n")

@@ -48,12 +48,12 @@ class ResourceDiagnostic:
 
 @dataclass(frozen=True, slots=True)
 class TauResourcePaths:
-    """Filesystem locations for Tau markdown resources.
+    """Filesystem locations for SIGMA markdown resources.
 
-    By default Tau loads Tau-native resources from the configured Tau home and
+    By default SIGMA loads native resources from the configured home and
     `.agents` resources from the user home directory. When a cwd is provided,
-    project-local `.tau` and `.agents` resources are loaded automatically as
-    well.
+    project-local `.sigma`, `.tau`, and `.agents` resources are loaded
+    automatically as well, with `.sigma` taking highest precedence.
     """
 
     root: Path = field(default_factory=lambda: TauPaths().home)
@@ -97,8 +97,9 @@ class TauResourcePaths:
         if self.cwd is not None and self.project_resources_enabled:
             dirs.extend(
                 [
-                    paths.project_skills_dir(self.cwd),
+                    paths.project_tau_skills_dir(self.cwd),
                     paths.project_agents_skills_dir(self.cwd),
+                    paths.project_skills_dir(self.cwd),
                 ]
             )
         return tuple(_dedupe_paths(dirs))
@@ -107,13 +108,18 @@ class TauResourcePaths:
     def themes_dirs(self) -> tuple[Path, ...]:
         """Return TUI theme directories in increasing precedence order.
 
-        Themes are Tau-specific, so unlike skills and prompts no ``.agents``
-        directories are scanned.
+        Themes are SIGMA/Tau-specific, so unlike skills and prompts no
+        ``.agents`` directories are scanned.
         """
         paths = self._paths()
         dirs = [self.root / "themes"]
         if self.cwd is not None and self.project_resources_enabled:
-            dirs.append(paths.project_themes_dir(self.cwd))
+            dirs.extend(
+                [
+                    paths.project_tau_themes_dir(self.cwd),
+                    paths.project_themes_dir(self.cwd),
+                ]
+            )
         return tuple(_dedupe_paths(dirs))
 
     @property
@@ -126,8 +132,9 @@ class TauResourcePaths:
         if self.cwd is not None and self.project_resources_enabled:
             dirs.extend(
                 [
-                    paths.project_prompts_dir(self.cwd),
+                    paths.project_tau_prompts_dir(self.cwd),
                     paths.project_agents_prompts_dir(self.cwd),
+                    paths.project_prompts_dir(self.cwd),
                 ]
             )
         return tuple(_dedupe_paths(dirs))
@@ -191,12 +198,19 @@ def _discover_system_prompt_file(
 ) -> tuple[str | None, Path | None]:
     candidates: list[tuple[str, Path]] = []
     if paths.cwd is not None and paths.project_resources_enabled:
-        candidates.append(("project", paths.cwd / ".tau" / filename))
+        tau_paths = paths._paths()
+        candidates.append(("project", tau_paths.project_sigma_dir(paths.cwd) / filename))
+        candidates.append(("project", tau_paths.project_tau_dir(paths.cwd) / filename))
     candidates.append(("user", paths.root / filename))
 
     existing: list[tuple[str, Path]] = []
+    seen_paths: set[Path] = set()
     for scope, path in candidates:
         try:
+            resolved_path = path.expanduser().resolve()
+            if resolved_path in seen_paths:
+                continue
+            seen_paths.add(resolved_path)
             if path.exists():
                 existing.append((scope, path))
         except OSError as exc:
@@ -256,7 +270,9 @@ def _discover_append_system_prompt_files(
     """Read every append file in broad-to-specific order."""
     candidates: list[tuple[str, Path]] = [("user", paths.root / "APPEND_SYSTEM.md")]
     if paths.cwd is not None and paths.project_resources_enabled:
-        candidates.append(("project", paths.cwd / ".tau" / "APPEND_SYSTEM.md"))
+        tau_paths = paths._paths()
+        candidates.append(("project", tau_paths.project_tau_dir(paths.cwd) / "APPEND_SYSTEM.md"))
+        candidates.append(("project", tau_paths.project_sigma_dir(paths.cwd) / "APPEND_SYSTEM.md"))
 
     contents: list[str] = []
     selected_paths: list[Path] = []

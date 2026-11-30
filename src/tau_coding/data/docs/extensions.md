@@ -20,18 +20,17 @@ than mutating history.
 
 ## Start here
 
-For complete API documentation, read the repository's published guide when working in a Tau checkout:
+For archived architecture notes when working in a SIGMA checkout, see:
 
-- `website/content/guides/extensions.md`
 - `dev-notes/architecture/phase-21-extensions.md`
 
 Installed examples are under `examples/extensions/` next to these docs. Read the relevant example completely before implementing an extension. `ask_user_question.py` demonstrates an agent tool that waits for a multiple-choice UI selection.
 
 ## Locations
 
-- `~/.tau/extensions/`: discovered by default.
-- `<project>/.tau/extensions/`: requires project approval and `--project-extensions`.
-- `tau -e PATH`: explicitly load a file or directory.
+- `~/.sigma/extensions/` (under `SIGMA_HOME` / `TAU_HOME`): discovered by default.
+- `<project>/.sigma/extensions/` (and legacy `<project>/.tau/extensions/`): requires project approval and `--project-extensions`. `.sigma/extensions` takes precedence over `.tau/extensions` and user extensions.
+- `sigma -e PATH`: explicitly load a file or directory.
 
 ## System-prompt contributions
 
@@ -51,16 +50,17 @@ retirement. See `examples/extensions/prompt_section.py`.
 Install a trusted local or Git extension for future runs with:
 
 ```bash
-tau install git:github.com/owner/repository
-tau install git:github.com/owner/repository@v1.2.0
-tau install ./path/to/extension.py
-tau install ./path/to/extension-directory
+sigma install git:github.com/owner/repository
+sigma install git:github.com/owner/repository@v1.2.0
+sigma install ./path/to/extension.py
+sigma install ./path/to/extension-directory
 ```
 
-Git repositories and local directories install under `~/.tau/extensions/` and
-must contain `extension.py` or a `[tool.tau].extensions` manifest. Use `--force`
-to replace an existing install. The installer does not install Python
-dependencies or provide package remove/update commands yet.
+Git repositories and local directories install under `~/.sigma/extensions/` and
+must contain `extension.py`, a `[tool.sigma].extensions`, or a
+`[tool.tau].extensions` manifest (`[tool.sigma].extensions` takes precedence).
+Use `--force` to replace an existing install. The installer does not install
+Python dependencies or provide package remove/update commands yet.
 
 ## Trusted built-in sources
 
@@ -215,23 +215,22 @@ not count; final post-hook results do. `terminate` is runtime-only metadata, not
 part of the transcript's `ToolResultMessage`, and is not cancellation.
 
 There is no special built-in terminate tool. See the complete
-`examples/extensions/structured_output.py` example and
-`website/content/guides/extensions.md`. Invalid submissions raise a tool error
-rather than terminate. The example retains validated data in result `details`
-and writes no external file.
+`examples/extensions/structured_output.py` example. Invalid submissions raise a
+tool error rather than terminate. The example retains validated data in result
+`details` and writes no external file.
 
 Hosts needing a strict stop before queue polling can configure the portable
 harness's `finish_turn` callback instead; see `architecture.md` and
-`website/content/internals/agent-loop.md`. This is not an extension hook.
+`dev-notes/tool-turn-finalization.md`. This is not an extension hook.
 
 ## Development checklist
 
 1. Read this document and the closest installed example under `examples/extensions/` completely before implementing.
-2. In a Tau checkout, also read `website/content/guides/extensions.md` and the relevant public extension API implementation.
+2. In a SIGMA checkout, also inspect `src/tau_coding/extensions/` and `openspec/specs/` for current extension contracts.
 3. Confirm the requested capability exists in the extension API before inventing a workaround.
 4. Define `setup(tau)` and use documented registration APIs; do not reach into private session or Textual internals. For sidebar status, feature-detect `context.ui.sidebar`, check `sidebar.supported`, and call `set_section(...)` from `session_start` or another runtime event.
-5. Keep extension behavior out of `tau_agent`; extensions belong to `tau_coding`. Use `tau_agent` types for portable messages and tools, and keep Textual behind Tau's UI adapter APIs.
-6. Put user extensions in `~/.tau/extensions/`. Project extensions require explicit trust through `--project-extensions`; never enable one from an untrusted repository. Use `tau -e PATH` for isolated testing.
-7. Test through the real extension runtime so discovery, imports, and `setup` registration are exercised. For Tau core changes, add deterministic tests with fake providers/tools and cover reload and lifecycle behavior when applicable.
+5. Keep extension behavior out of `tau_agent`; extensions belong to `tau_coding`. Use `tau_agent` types for portable messages and tools, and keep Textual behind SIGMA's UI adapter APIs.
+6. Put user extensions in `~/.sigma/extensions/`. Project extensions (`.sigma/extensions/` or `.tau/extensions/`) require explicit trust through `--project-extensions`; never enable one from an untrusted repository. Use `sigma -e PATH` for isolated testing.
+7. Test through the real extension runtime so discovery, imports, and `setup` registration are exercised. For core changes, add deterministic tests with fake providers/tools and cover reload and lifecycle behavior when applicable.
 8. Run focused tests followed by the repository's full pytest, Ruff, formatting, and mypy checks.
-9. Update `website/content/guides/extensions.md` and add a development note for user-facing architectural changes.
+9. Update OpenSpec specs and packaged docs under `src/tau_coding/data/docs/` for user-facing architectural changes.

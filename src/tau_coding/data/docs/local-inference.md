@@ -92,7 +92,7 @@ exact IDs returned by `/v1/models` and never requires a fake model ID.
 
 Use the optional key in one of these ways:
 
-- enter it in the secret `/local` field; Tau stores it in `~/.tau/credentials.json`;
+- enter it in the secret `/local` field; SIGMA stores it in `~/.sigma/credentials.json`;
 - set `LLAMA_API_KEY` for an environment-only setup;
 - leave both empty for an unauthenticated server.
 
@@ -112,8 +112,8 @@ The picker shows server-reported model IDs and display names. Use an explicit
 provider and exact model ID for startup, especially in scripts:
 
 ```bash
-tau --provider llama.cpp --model <model-id>
-tau --provider llama.cpp --model <model-id> --print "summarize this project"
+sigma --provider llama.cpp --model <model-id>
+sigma --provider llama.cpp --model <model-id> --print "summarize this project"
 ```
 
 Both print mode and the TUI load the built-in provider before validating an
@@ -125,7 +125,7 @@ explicit model. Local inference is not an automatic global-provider fallback.
 The safe integration snapshot is stored at:
 
 ```text
-~/.tau/state/extensions/llama.cpp.json
+~/.sigma/state/extensions/llama.cpp.json
 ```
 
 It contains only the endpoint, selected model reference, allowlisted model

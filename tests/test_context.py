@@ -23,8 +23,10 @@ def test_discovers_user_project_and_agents_context_files(tmp_path: Path) -> None
     (nested / "AGENTS.md").write_text("Nested instructions", encoding="utf-8")
     (nested / ".tau").mkdir()
     (nested / ".agents").mkdir()
+    (nested / ".sigma").mkdir()
     (nested / ".tau" / "AGENTS.md").write_text("Project Tau instructions", encoding="utf-8")
     (nested / ".agents" / "AGENTS.md").write_text("Project agents instructions", encoding="utf-8")
+    (nested / ".sigma" / "AGENTS.md").write_text("Project Sigma instructions", encoding="utf-8")
 
     context_files = discover_project_context(
         TauResourcePaths(
@@ -42,6 +44,7 @@ def test_discovers_user_project_and_agents_context_files(tmp_path: Path) -> None
         nested / "AGENTS.md",
         nested / ".tau" / "AGENTS.md",
         nested / ".agents" / "AGENTS.md",
+        nested / ".sigma" / "AGENTS.md",
     ]
     assert [context_file.content for context_file in context_files] == [
         "User Tau instructions",
@@ -50,4 +53,5 @@ def test_discovers_user_project_and_agents_context_files(tmp_path: Path) -> None
         "Nested instructions",
         "Project Tau instructions",
         "Project agents instructions",
+        "Project Sigma instructions",
     ]

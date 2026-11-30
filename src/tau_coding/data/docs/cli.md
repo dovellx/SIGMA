@@ -1,21 +1,21 @@
-# Tau CLI and commands
+# SIGMA CLI and commands
 
-Tau supports print mode, Pi-compatible JSONL RPC mode, and a Textual interactive
-TUI. `tau` opens the TUI by default. Print mode is selected with `-p/--print` or
-`--mode` and uses the same staged session/provider preparation as the TUI. The
-CLI entry point is `tau_coding.cli:app`.
+SIGMA supports print mode, Pi-compatible JSONL RPC mode, and a Textual interactive
+TUI. `sigma` (or the legacy `tau` alias) opens the TUI by default. Print mode is
+selected with `-p/--print` or `--mode` and uses the same staged session/provider
+preparation as the TUI. The CLI entry point is `tau_coding.cli:app`.
 
 Interactive startup requires terminal stdin and stdout. With redirected input
-or output (including `/dev/null` or an exhausted pipe), Tau exits with an error
+or output (including `/dev/null` or an exhausted pipe), SIGMA exits with an error
 before preparing a session or starting Textual. Use `--print` or
 `--mode text|json|transcript` for scripts and pipelines, or `--mode rpc` for JSONL
 RPC. Utility commands and help do not require a terminal.
 
-`tau --help` shows CLI help. The exact two-argument form `tau WORD --help` also
+`sigma --help` shows CLI help. The exact two-argument form `sigma WORD --help` also
 shows that same general help, including for an unsupported command word such as
 `skills`; it never starts the TUI. This is not command-specific help or a new
-`skills` subcommand. Quote literal prompt text (`tau "skills --help"`) or use
-`tau -- skills --help` to bypass this convenience. Longer prompts and prompts
+`skills` subcommand. Quote literal prompt text (`sigma "skills --help"`) or use
+`sigma -- skills --help` to bypass this convenience. Longer prompts and prompts
 following print-mode flags retain their literal help tokens.
 
 ## Local inference
@@ -27,7 +27,7 @@ implicitly. Configure llama.cpp through `/local`, then use its exact provider
 and model explicitly in headless mode:
 
 ```bash
-tau --provider llama.cpp --model <server-reported-id> --print "summarize this project"
+sigma --provider llama.cpp --model <server-reported-id> --print "summarize this project"
 ```
 
 The built-in provider is loaded before explicit provider/model validation, so
@@ -42,7 +42,7 @@ state and credential storage, Doctor, reset, and troubleshooting.
 ## Common flags
 
 ```text
-tau [OPTIONS] [PROMPT]
+sigma [OPTIONS] [PROMPT]
 ```
 
 - `-p, --print`: run one prompt without the TUI.
@@ -68,14 +68,16 @@ opening an interactive login or local setup flow.
 ## Model catalog refresh
 
 ```bash
-tau update --models
+sigma update --models
 ```
 
 This forces ETag revalidation of models.dev and the live NVIDIA model filter,
-then atomically caches the transformed catalog at `~/.tau/models-store.json`.
-Opening `/model` performs the same refresh in the background, subject to a
-four-hour freshness window. Cached/bundled models remain available on failure;
-set `TAU_OFFLINE=1` to disable catalog network access.
+then atomically caches the transformed catalog at `~/.sigma/models-store.json`.
+PyPI self-updates have been removed in SIGMA (`sigma update` without `--models`
+exits non-zero with source-upgrade guidance). Opening `/model` performs the
+same catalog refresh in the background, subject to a four-hour freshness window.
+Cached/bundled models remain available on failure; set `TAU_OFFLINE=1` to
+disable catalog network access.
 
 ## Safety boundary
 

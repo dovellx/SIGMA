@@ -1,274 +1,111 @@
-<p align="center">
-  <img src="docs/assets/tau-header.svg" alt="Tau — a Python coding-agent harness inspired by Pi" width="100%" />
-</p>
+# SIGMA
 
-<p align="center">
-  <strong>A small, readable terminal coding agent — and a working example of how coding agents are built.</strong>
-</p>
+**SIGMA** 是一个面向日常主力开发场景独立演进的 Python 终端 Coding Agent（基于 Tau v0.4.12 接管演进）。它在保留清晰分层与事件驱动内核的基础上，围绕 **Judgment Kernel、上下文工程与安全门禁、多 Agent 编排、三层透明记忆与开源评测薄适配层** 持续演进。
 
-<p align="center">
-  <a href="https://twotimespi.dev/">Documentation</a>
-  ·
-  <a href="https://twotimespi.dev/quickstart/">Quickstart</a>
-  ·
-  <a href="https://twotimespi.dev/internals/architecture/">Architecture</a>
-  ·
-  <a href="https://pypi.org/project/tau-ai/">PyPI</a>
-  ·
-  <a href="https://github.com/huggingface/tau/issues/1">Roadmap</a>
-</p>
+## Architecture
 
-<p align="center">
-  <strong><a href="https://link.alejandro-ao.com/tau-discord">Join the Tau Discord community →</a></strong>
-</p>
-
----
-
-## What is Tau?
-
-**Tau is a coding agent that lives in your terminal.** You type requests like
-"explain this repo", "add tests", or "fix this stack trace"; Tau can read files,
-edit code, run commands, and keep a durable session history while streaming what
-it is doing.
-
-Tau is also meant to be read. It is a teaching project for understanding the
-shape of a coding-agent system without starting from a giant production
-codebase.
+SIGMA 采用渐进双轨（Strangler）策略：用户侧主身份已切换为 `sigma` CLI、`sigma-agent` 发行包、`~/.sigma` 主目录与 `.sigma/` 项目命名空间，同时保留 `tau` 命令别名、`TAU_HOME` 与 `.tau/` 兼容；底层包在核心子系统稳定后再统一收口迁移。
 
 ```text
-tau_coding  →  tau_agent  →  tau_ai
+应用与适配层:  tau_coding (CLI / TUI / RPC / 资源)  +  sigma_eval (规划中)
+可移植核心层:  tau_agent (Loop / Harness / Events / Session)
+               + sigma_kernel / sigma_orchestrator / sigma_memory (演进主轴)
+模型流式层:    tau_ai (多 Provider 流式适配 / 重试 / 缓存 / FakeProvider)
 ```
 
-- `tau_ai` translates model providers into Tau's provider-neutral stream.
-- `tau_agent` owns the portable brain: messages, tools, events, loop, harness,
-  and session primitives.
-- `tau_coding` wraps the brain as a real coding app: CLI, TUI, file/shell tools,
-  provider config, project instructions, skills, and on-disk sessions.
+核心边界：
 
-The important boundary is:
+- `tau_agent` 及所有 `sigma_*` 核心子系统不依赖 Textual、Rich、Typer 或本地路径硬编码。
+- 前端（TUI、Print 模式、JSONL RPC）统一消费强类型事件流。
+- 规划与行为规范统一通过 OpenSpec 管理，见 [AGENTS.md](AGENTS.md) 与 `openspec/`；`dev-notes/` 仅保留为上游历史架构归档。
 
-```text
-AgentHarness = reusable brain
-CodingSession = coding-agent environment
-TUI = one possible frontend
-```
+## Install & Local Development
 
-The core does not know about Textual, Rich, local config paths, slash commands,
-or rendering. Frontends consume events.
-
-## Install
-
-Tau is published on PyPI as `tau-ai` and installs a `tau` command.
-It requires Python 3.12 or newer. The recommended installers use
-[`uv`](https://docs.astral.sh/uv/) and install it first when necessary.
-
-macOS and Linux:
+需要 Python 3.12+ 与 [`uv`](https://docs.astral.sh/uv/)：
 
 ```bash
-curl -LsSf https://twotimespi.dev/install.sh | sh
-```
-
-Windows PowerShell:
-
-```powershell
-irm https://twotimespi.dev/install.ps1 | iex
-```
-
-The installers do not use `sudo`. They announce before installing `uv`, install
-Tau in an isolated tool environment, verify `tau --version`, and report if a
-shell restart is needed. You can [inspect the shell installer](https://twotimespi.dev/install.sh)
-or [PowerShell installer](https://twotimespi.dev/install.ps1) before running it.
-
-Already have a package manager? Install Tau directly:
-
-```bash
-uv tool install tau-ai
-# or
-pipx install tau-ai
-# or
-python -m pip install tau-ai
-```
-
-Then check it worked:
-
-```bash
-tau --version
-```
-
-Tau is also available on [conda-forge](https://conda-forge.org), and can be installed using [pixi](https://pixi.prefix.dev/latest/#installation):
-
-```bash
-pixi global install tau-ai
-```
-
-Upgrade a normal installation with:
-
-```bash
-tau update
-```
-
-For local development:
-
-```bash
-git clone https://github.com/huggingface/tau.git
-cd tau
 uv sync --dev
-uv run tau --version
+uv run sigma --version
 ```
 
-To make the checkout-backed command available globally, install it as an
-editable tool:
+如需在全局终端中直接运行当前源码检出版本，可安装为可编辑工具：
 
 ```bash
 uv tool install --editable --force .
 ```
 
-Run that command again after `git pull`. Editable installs expose source-code
-changes immediately, but the tool environment's package metadata, dependencies,
-and entry points are only refreshed when uv reinstalls the tool. Without the
-refresh, `tau --version` can still show the version from the previous install.
+从源码更新时执行：
+
+```bash
+git pull
+uv sync --dev
+# 若以全局可编辑工具安装：
+uv tool install --editable --force .
+```
+
+> **Note**：SIGMA 已移除指向 PyPI `tau-ai` 的自升级机制与启动期 PyPI 联网检查。裸执行 `sigma update` 会安全拒绝退出；刷新本地模型目录请使用 `sigma update --models`。
 
 ## Quickstart
 
-Run Tau from the project you want it to work on:
+在目标项目目录下启动交互式 TUI（同时保留 `tau` 兼容别名）：
 
 ```bash
 cd my-project
-tau
+sigma
 ```
 
-Then type a request and press **Enter**:
-
-```text
-explain what this project does
-```
-
-One-shot print mode is useful for scripts and quick prompts:
+非交互一次性执行（Print 模式）或 JSONL RPC 模式：
 
 ```bash
-tau -p "summarize the architecture"
-tau --cwd /path/to/project -p "find the CLI entry point"
+sigma -p "summarize the architecture"
+sigma --cwd /path/to/project --mode json "find the CLI entry point"
+sigma --mode rpc
 ```
 
-Tau needs a model provider. Start Tau and connect one with `/login`:
+在 TUI 中通过 `/login` 与 `/model` 配置和切换模型提供商，或使用 `sigma setup` 配置自定义 OpenAI-compatible 端点，亦可通过 `sigma update --models` 强制刷新模型目录缓存。
+
+## Paths & Legacy Compatibility
+
+### 用户数据主目录
+
+SIGMA 按以下显式优先级解析用户数据主目录（存放会话、凭据、配置、缓存与用户扩展）：
+
+1. `SIGMA_HOME`（非空时最高优先）
+2. `TAU_HOME`（`SIGMA_HOME` 未设置或为空时回退）
+3. `~/.sigma`（默认路径）
+
+环境变量支持 `~` 展开且必须解析为绝对路径；用户级共享目录 `~/.agents` 保持独立。
+
+若你已有历史 `~/.tau` 数据并希望直接沿用，显式设置环境变量即可（SIGMA 不做静默自动搬运）：
 
 ```bash
-tau
+export TAU_HOME="$HOME/.tau"
 ```
 
-```text
-/login
-/login openai
-/login openai-codex
-/model
-```
+### 项目级资源与安全信任
 
-Tau ships with support for OpenAI, Anthropic, OpenAI Codex subscription auth,
-OpenRouter, Hugging Face, and custom OpenAI-compatible endpoints, including local
-models. See the [providers guide](https://twotimespi.dev/guides/providers-and-models/).
+在受信任项目中，`.sigma/` 享有最高优先级，同时兼容 `.tau/` 与 `.agents/`：
 
-The built-in catalog lives in `src/tau_coding/data/catalog.toml`; add your own
-providers and models by dropping a `~/.tau/catalog.toml` with the same schema —
-no code changes required.
+- **Skills / Prompt Templates**：`<home>` < `~/.agents` < `<cwd>/.tau` < `<cwd>/.agents` < `<cwd>/.sigma`
+- **Themes**：`<home>/themes` < `<cwd>/.tau/themes` < `<cwd>/.sigma/themes`
+- **`SYSTEM.md`**：`<cwd>/.sigma/SYSTEM.md` > `<cwd>/.tau/SYSTEM.md` > `<home>/SYSTEM.md`
+- **`APPEND_SYSTEM.md` / `AGENTS.md`**：由泛到专累积拼接，`<cwd>/.sigma/` 位于末尾
+- **Project Extensions**（需信任并显式传入 `--project-extensions`）：`<cwd>/.sigma/extensions` → `<cwd>/.tau/extensions` → `<home>/extensions`；`pyproject.toml` 清单优先读取 `[tool.sigma].extensions` 并回退 `[tool.tau].extensions`
+- **Project Trust**：完整覆盖 `.sigma/`、`.tau/` 与 `.agents/` 下的受保护项目输入，无头模式默认 fail-closed
 
-## What Tau can do
+## Development Checks
 
-- Interactive Textual TUI and non-interactive print mode.
-- Built-in coding tools: `read`, `write`, `edit`, and `bash`.
-- Durable JSONL sessions under `~/.tau/sessions/` with resume and branching.
-- Slash commands for login, model selection, sessions, compaction, export, theme,
-  and more.
-- Project instructions from `AGENTS.md`, `.tau/`, and `.agents/` resources.
-- User skills, prompt templates, and custom TUI themes.
-- Context accounting, manual compaction, and optional automatic compaction.
-- Provider-neutral event rendering for Rich, plain text, JSON, transcripts, and
-  custom frontends.
-
-## Philosophy
-
-Tau follows a few rules:
-
-- **Small layers beat magic.** Each package has one job and can be read alone.
-- **Events are the contract.** Providers, renderers, the TUI, and custom
-  frontends meet at a typed event stream.
-- **The core stays portable.** The reusable harness does not depend on the CLI,
-  Textual, Rich, or Tau's file layout.
-- **Tools are ordinary typed functions.** A tool is a schema plus an async
-  executor returning a structured result.
-- **Sessions are durable and inspectable.** History is append-only JSONL; active
-  context can be compacted without rewriting the record.
-- **Documentation follows implementation.** The public docs explain the result;
-  `dev-notes/` preserves the phase-by-phase build journal.
-
-## Use Tau as a library
-
-```python
-from tau_agent import AgentHarness, AgentHarnessConfig
-
-harness = AgentHarness(
-    AgentHarnessConfig(
-        provider=provider,
-        model="my-model",
-        system="You are a helpful coding agent.",
-        tools=tools,
-    )
-)
-
-async for event in harness.prompt("Explain this package"):
-    print(event)
-```
-
-Because the harness emits events instead of rendering UI directly, the same core
-can drive the built-in TUI, print mode, or a frontend you build yourself.
-
-## Development
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for project philosophy, layer boundaries, testing expectations, and pull request guidelines.
+所有开发验证统一通过 `uv run` 执行：
 
 ```bash
-uv sync --dev
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 ```
 
-Run Tau from the checkout:
-
-```bash
-uv run tau
-uv run tau -p "explain this repo"
-```
-
-Run the Astro documentation site (Node 22.12+):
-
-```bash
-cd website
-npm ci
-npm run dev
-```
-
-Open <http://localhost:4321/>. Build with `npm run build`, then
-`npm run preview` to test Pagefind search. Run `npm run check`,
-`npm run format:check`, and `npm test` (after building) for website checks.
-
-## Documentation
-
-User docs are published at <https://twotimespi.dev/> and live in
-`website/content/`.
-
-Useful entry points:
-
-- [What is Tau?](https://twotimespi.dev/what-is-tau/)
-- [Quickstart](https://twotimespi.dev/quickstart/)
-- [Core concepts](https://twotimespi.dev/concepts/)
-- [Architecture overview](https://twotimespi.dev/internals/architecture/)
-- [The agent loop & events](https://twotimespi.dev/internals/agent-loop/)
-- [CLI reference](https://twotimespi.dev/reference/cli/)
-
-Tau is under active development. The implementation roadmap is tracked in
-[GitHub issue #1](https://github.com/huggingface/tau/issues/1).
+更多内置专题文档见 `src/tau_coding/data/docs/`，变更规划与行为契约见 `openspec/specs/` 与 [AGENTS.md](AGENTS.md)。
 
 ## License
 
-Tau is released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

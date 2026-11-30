@@ -55,6 +55,7 @@ def _context_file_candidates(paths: TauResourcePaths) -> tuple[Path, ...]:
             [
                 tau_paths.project_tau_dir(cwd) / "AGENTS.md",
                 tau_paths.project_agents_dir(cwd) / "AGENTS.md",
+                tau_paths.project_sigma_dir(cwd) / "AGENTS.md",
             ]
         )
 

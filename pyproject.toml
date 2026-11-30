@@ -3,9 +3,9 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "tau-ai"
+name = "sigma-agent"
 version = "0.4.12"
-description = "A Python implementation of a minimalist Pi-style coding-agent harness."
+description = "SIGMA — an independent Python terminal coding agent."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -22,13 +22,8 @@ dependencies = [
     "typer>=0.12",
 ]
 
-[project.urls]
-Homepage = "https://twotimespi.dev"
-Documentation = "https://twotimespi.dev"
-Repository = "https://github.com/huggingface/tau"
-Issues = "https://github.com/huggingface/tau/issues"
-
 [project.scripts]
+sigma = "tau_coding.cli:app"
 tau = "tau_coding.cli:app"
 
 [dependency-groups]
