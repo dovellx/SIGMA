@@ -1401,7 +1401,13 @@ async def test_prompt_queues_steering_while_session_is_running(tmp_path: Path) -
     provider.release.set()
     await task
 
-    assert queue_events == [QueueUpdateEvent(steering=("Queued steering",))]
+    assert len(queue_events) == 1
+    queue_event = queue_events[0]
+    assert isinstance(queue_event, QueueUpdateEvent)
+    assert queue_event.steering == ("Queued steering",)
+    assert queue_event.follow_up == ()
+    assert queue_event.agent_id == "main"
+    assert queue_event.run_id
     before_release_messages = [
         entry.message for entry in entries_before_release if entry.type == "message"
     ]

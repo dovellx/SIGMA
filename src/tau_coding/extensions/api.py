@@ -46,6 +46,7 @@ AGENT_EVENT_TYPES: frozenset[str] = frozenset(
         "thinking_level_changed",
         "auto_retry_start",
         "auto_retry_end",
+        "judgment_recorded",
     }
 )
 AGENT_EVENT_WILDCARD = "agent_event"
@@ -399,6 +400,9 @@ class TurnStartEvent:
 
     turn_index: int
     timestamp: int
+    agent_id: str | None = None
+    parent_id: str | None = None
+    run_id: str | None = None
     type: Literal["turn_start"] = field(default="turn_start", init=False)
 
 
@@ -409,6 +413,9 @@ class TurnEndEvent:
     turn_index: int
     message: AgentMessage
     tool_results: list[ToolResultMessage]
+    agent_id: str | None = None
+    parent_id: str | None = None
+    run_id: str | None = None
     type: Literal["turn_end"] = field(default="turn_end", init=False)
 
 

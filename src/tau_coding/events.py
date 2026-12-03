@@ -6,22 +6,22 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from tau_agent.events import AgentEvent
-from tau_agent.messages import AgentMessage, WireModel
+from tau_agent.events import AgentEvent, BaseAgentEvent
+from tau_agent.messages import AgentMessage
 from tau_agent.session.entries import SessionEntry
 
 
-class SessionAgentEndEvent(WireModel):
+class SessionAgentEndEvent(BaseAgentEvent):
     type: Literal["agent_end"] = "agent_end"
     messages: list[AgentMessage] = Field(default_factory=list)
     will_retry: bool = Field(False)
 
 
-class AgentSettledEvent(WireModel):
+class AgentSettledEvent(BaseAgentEvent):
     type: Literal["agent_settled"] = "agent_settled"
 
 
-class QueueUpdateEvent(WireModel):
+class QueueUpdateEvent(BaseAgentEvent):
     type: Literal["queue_update"] = "queue_update"
     steering: tuple[str, ...] = ()
     follow_up: tuple[str, ...] = Field(())
@@ -30,12 +30,12 @@ class QueueUpdateEvent(WireModel):
 CompactionReason = Literal["manual", "threshold", "overflow"]
 
 
-class CompactionStartEvent(WireModel):
+class CompactionStartEvent(BaseAgentEvent):
     type: Literal["compaction_start"] = "compaction_start"
     reason: CompactionReason
 
 
-class CompactionEndEvent(WireModel):
+class CompactionEndEvent(BaseAgentEvent):
     type: Literal["compaction_end"] = "compaction_end"
     reason: CompactionReason
     result: object | None = None
@@ -44,22 +44,22 @@ class CompactionEndEvent(WireModel):
     error_message: str | None = Field(None)
 
 
-class EntryAppendedEvent(WireModel):
+class EntryAppendedEvent(BaseAgentEvent):
     type: Literal["entry_appended"] = "entry_appended"
     entry: SessionEntry
 
 
-class SessionInfoChangedEvent(WireModel):
+class SessionInfoChangedEvent(BaseAgentEvent):
     type: Literal["session_info_changed"] = "session_info_changed"
     name: str | None = None
 
 
-class ThinkingLevelChangedEvent(WireModel):
+class ThinkingLevelChangedEvent(BaseAgentEvent):
     type: Literal["thinking_level_changed"] = "thinking_level_changed"
     level: str
 
 
-class AutoRetryStartEvent(WireModel):
+class AutoRetryStartEvent(BaseAgentEvent):
     type: Literal["auto_retry_start"] = "auto_retry_start"
     attempt: int
     max_attempts: int
@@ -67,7 +67,7 @@ class AutoRetryStartEvent(WireModel):
     error_message: str
 
 
-class AutoRetryEndEvent(WireModel):
+class AutoRetryEndEvent(BaseAgentEvent):
     type: Literal["auto_retry_end"] = "auto_retry_end"
     success: bool
     attempt: int

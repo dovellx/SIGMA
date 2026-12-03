@@ -9,9 +9,19 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from os import environ
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
+from uuid import uuid4
 
-from tau_agent.events import AgentEndEvent, AgentEvent, MessageEndEvent, ToolExecutionEndEvent
+from sigma_kernel.decision import JudgmentContext
+from sigma_kernel.ledger import CompositeLedger, LedgerSink
+from tau_agent.events import (
+    AgentEndEvent,
+    AgentEvent,
+    BaseAgentEvent,
+    MessageEndEvent,
+    ToolExecutionEndEvent,
+    TurnEndEvent,
+)
 from tau_agent.harness import AgentHarness, AgentHarnessConfig, QueuedMessages
 from tau_agent.messages import (
     AgentMessage,
@@ -85,6 +95,7 @@ from tau_coding.events import (
 from tau_coding.extensions.provider_registry import DynamicProviderRegistry
 from tau_coding.extensions.providers import DynamicProvider, ProviderModel
 from tau_coding.extensions.runtime import ExtensionRuntime
+from tau_coding.judgment import EventEmittingLedgerSink, SessionSidecarLedger
 from tau_coding.models_dev_store import ModelsDevRefreshResult, refresh_models_dev_catalog
 from tau_coding.oauth import account_id_from_access_token
 from tau_coding.paths import TauPaths
@@ -168,6 +179,8 @@ from tau_coding.thinking import (
     normalize_thinking_level,
 )
 from tau_coding.tools import ImageSupportState, create_bash_tool, create_coding_tools
+
+_UNSET_RUN_ID = object()
 
 StreamingBehavior = Literal["steer", "follow_up"]
 SESSION_NAME_SYSTEM_PROMPT = (
@@ -412,6 +425,12 @@ class CodingSessionConfig:
     # Shared preparation keeps transcript/trust/index writes staged until
     # PreparedCodingSession.adopt() reaches its durable commit point.
     defer_authoritative_writes: bool = False
+    decision_engine: object | None = None
+    owns_decision_engine: bool = False
+    ledger_sink: object | None = None
+    agent_id: str = "main"
+    parent_id: str | None = None
+    attach_session_ledger: bool = True
 
 
 class CodingSession:
@@ -499,11 +518,19 @@ class CodingSession:
         self._model_limits_discovery_error: str | None = None
         self._project_trust_resolution = project_trust_resolution
         self._project_trust_commit_pending = False
+        self._active_run_id: str | None = None
+        self._active_turn_index = 0
+        self._turn_unsubscribe: Callable[[], None] | None = None
+        self._decision_engine = config.decision_engine
+        self._owns_decision_engine = config.owns_decision_engine
+        self._sidecar: SessionSidecarLedger | None = None
         self._persistence_unsubscribe: Callable[[], None] | None = None
         self._persisted_message_ids: set[int] = set()
         self._ended_message_ids: set[int] = set()
         self._pending_message_writes: dict[int, _PendingMessageWrite] = {}
         self._attach_persistence_listener()
+        self._bind_turn_tracker(harness)
+        self._attach_session_ledger()
 
     @classmethod
     async def load(cls, config: CodingSessionConfig) -> CodingSession:
@@ -754,6 +781,8 @@ class CodingSession:
                 system=system,
                 tools=tools,
                 session_id=config.session_id,
+                agent_id=config.agent_id,
+                parent_id=config.parent_id,
             ),
             messages=state.messages,
         )
@@ -1928,7 +1957,7 @@ class CodingSession:
                     self._last_parent_id = entry.id
                     await self._refresh_persisted_state(leaf_id=entry.id)
                     await self._extension_runtime.emit_event(
-                        ThinkingLevelChangedEvent(level=thinking)
+                        self._stamp_session_event(ThinkingLevelChangedEvent(level=thinking))
                     )
         except Exception:
             self._preview_model = choice
@@ -2051,7 +2080,9 @@ class CodingSession:
         if persist_preference:
             self._persist_thinking_level_choice()
         await self._refresh_persisted_state(leaf_id=entry.id)
-        await self._extension_runtime.emit_event(ThinkingLevelChangedEvent(level=normalized))
+        await self._extension_runtime.emit_event(
+            self._stamp_session_event(ThinkingLevelChangedEvent(level=normalized))
+        )
         return f"Thinking mode: {normalized}"
 
     async def cycle_thinking_level(self) -> str:
@@ -2276,16 +2307,19 @@ class CodingSession:
     ) -> AsyncIterator[CodingSessionEvent]:
         """Retry the interrupted run once through unsuffixed Hugging Face routing."""
         failed_route = self._reset_automatic_inference_provider_for_failover()
-        retry_start = AutoRetryStartEvent(
-            attempt=1,
-            max_attempts=1,
-            delay_ms=0,
-            error_message=f"Hugging Face route {failed_route} failed; rerouting automatically",
+        retry_start = self._stamp_session_event(
+            AutoRetryStartEvent(
+                attempt=1,
+                max_attempts=1,
+                delay_ms=0,
+                error_message=f"Hugging Face route {failed_route} failed; rerouting automatically",
+            ),
+            run_id=context.run_id,
         )
         await self._extension_runtime.emit_event(retry_start)
         yield retry_start
 
-        retry_events = self._harness.continue_()
+        retry_events = self._harness.continue_(run_id=context.run_id)
         self._invalidate_context_usage_cache()
         final_error: str | None = None
         try:
@@ -2307,9 +2341,14 @@ class CodingSession:
                             )
                         )
                 if isinstance(retry_event, AgentEndEvent):
-                    yield SessionAgentEndEvent(
-                        messages=retry_event.messages,
-                        will_retry=False,
+                    yield self._stamp_session_event(
+                        SessionAgentEndEvent(
+                            messages=retry_event.messages,
+                            will_retry=False,
+                            agent_id=retry_event.agent_id,
+                            parent_id=retry_event.parent_id,
+                            run_id=retry_event.run_id,
+                        )
                     )
                 else:
                     yield retry_event
@@ -2327,10 +2366,13 @@ class CodingSession:
             success=failover_succeeded,
             error_message=final_error,
         )
-        retry_end = AutoRetryEndEvent(
-            success=failover_succeeded,
-            attempt=1,
-            final_error=final_error,
+        retry_end = self._stamp_session_event(
+            AutoRetryEndEvent(
+                success=failover_succeeded,
+                attempt=1,
+                final_error=final_error,
+            ),
+            run_id=context.run_id,
         )
         await self._extension_runtime.emit_event(retry_end)
         yield retry_end
@@ -2865,6 +2907,12 @@ class CodingSession:
                 trust_prompt=self._config.trust_prompt,
                 defer_authoritative_writes=dynamic_resume,
                 owns_initial_provider=dynamic_resume,
+                decision_engine=self._decision_engine,
+                owns_decision_engine=False,
+                ledger_sink=self._config.ledger_sink,
+                agent_id=self._config.agent_id,
+                parent_id=self._config.parent_id,
+                attach_session_ledger=False,
             )
         )
         try:
@@ -2893,7 +2941,9 @@ class CodingSession:
         )
         if persisted is None:
             return normalized
-        await self._extension_runtime.emit_event(SessionInfoChangedEvent(name=persisted))
+        await self._extension_runtime.emit_event(
+            self._stamp_session_event(SessionInfoChangedEvent(name=persisted))
+        )
         return persisted
 
     def _persist_session_name(
@@ -3014,6 +3064,8 @@ class CodingSession:
                 runtime_provider_config=runtime_provider_config,
                 dynamic_provider=dynamic_provider,
                 owns_initial_provider=False,
+                owns_decision_engine=False,
+                attach_session_ledger=False,
                 defer_authoritative_writes=dynamic_provider is not None,
                 thinking_level=thinking_level,
                 index_on_first_persist=True,
@@ -3037,6 +3089,13 @@ class CodingSession:
         replacement instance.
         """
         old_runtime = self._extension_runtime
+        owned_engine = self._decision_engine
+        owns_engine = self._owns_decision_engine
+        sidecar = self._sidecar
+        if owned_engine is not None and owns_engine:
+            drain = getattr(owned_engine, "drain", None)
+            if drain is not None:
+                await drain()
         try:
             if (
                 replacement.project_trust_resolution is not None
@@ -3063,9 +3122,21 @@ class CodingSession:
         # Every cancellable boundary has completed. Adopt synchronously so a
         # reported cancellation cannot expose only part of the destination.
         old_runtime.retire()
-        self._config = replacement._config
+        replacement._detach_turn_tracker()
+        self._config = replace(
+            replacement._config,
+            decision_engine=owned_engine,
+            owns_decision_engine=owns_engine,
+            attach_session_ledger=False,
+        )
+        self._decision_engine = owned_engine
+        self._owns_decision_engine = owns_engine
+        self._sidecar = sidecar
         self._state = replacement._state
         self._harness = replacement._harness
+        self._active_run_id = None
+        self._active_turn_index = 0
+        self._bind_turn_tracker(self._harness)
         self._preview_model = None
         self._preview_thinking = None
         # Detach the replacement's persistence listener so writes advance
@@ -3183,6 +3254,18 @@ class CodingSession:
     async def _close_owned_resources(self) -> None:
         """Run the sole close pass, continuing after individual failures."""
         error: BaseException | None = None
+        if self._owns_decision_engine and self._decision_engine is not None:
+            aclose_engine = getattr(self._decision_engine, "aclose", None)
+            if aclose_engine is not None:
+                try:
+                    await aclose_engine(drain_timeout_s=0.2)
+                except BaseException as exc:
+                    error = exc
+        try:
+            self._detach_turn_tracker()
+        except BaseException as exc:
+            if error is None:
+                error = exc
         try:
             if self._extension_runtime.active:
                 await self._extension_runtime.emit_session_shutdown("quit")
@@ -3311,7 +3394,7 @@ class CodingSession:
         initiated the turn for the `input` hook (``"extension"`` when an
         extension started it, ``"interactive"`` otherwise).
         """
-        context = self._diagnostic_context()
+        idle_context = self._diagnostic_context()
         input_outcome = await self._extension_runtime.run_input_hooks(
             content, source=source, streaming_behavior=streaming_behavior
         )
@@ -3326,7 +3409,7 @@ class CodingSession:
             raise
         except Exception as exc:
             self._last_diagnostic_log_path = self._diagnostic_logger.log_exception(
-                context=context,
+                context=idle_context,
                 phase="expand_prompt",
                 exc=exc,
             )
@@ -3335,13 +3418,13 @@ class CodingSession:
         if self._harness.is_running:
             if streaming_behavior == "steer":
                 self._harness.steer(expanded_content)
-                session_event_0 = self.queue_update_event()
+                session_event_0 = self._stamp_session_event(self.queue_update_event())
                 await self._extension_runtime.emit_event(session_event_0)
                 yield session_event_0
                 return
             if streaming_behavior == "follow_up":
                 self._harness.follow_up(expanded_content)
-                session_event_0 = self.queue_update_event()
+                session_event_0 = self._stamp_session_event(self.queue_update_event())
                 await self._extension_runtime.emit_event(session_event_0)
                 yield session_event_0
                 return
@@ -3349,6 +3432,10 @@ class CodingSession:
                 "CodingSession is already running; pass streaming_behavior to queue a message."
             )
 
+        run_id = uuid4().hex
+        self._active_run_id = run_id
+        self._active_turn_index = 0
+        context = self._diagnostic_context(run_id=run_id)
         await self._flush_pending_message_writes(context=context)
         await self._commit_preview()
         await self._refresh_runtime_model_limits()
@@ -3373,7 +3460,7 @@ class CodingSession:
                 )
             else:
                 prompt_message = UserMessage(content=expanded_content)
-            events = self._harness.prompt_message(prompt_message)
+            events = self._harness.prompt_message(prompt_message, run_id=run_id)
             self._invalidate_context_usage_cache()
             async for event in events:
                 auto_name_message: str | None = None
@@ -3401,11 +3488,16 @@ class CodingSession:
                     elif self._should_auto_failover_huggingface_route(event.message):
                         route_failure_message = event.message
                 if isinstance(event, AgentEndEvent):
-                    yield SessionAgentEndEvent(
-                        messages=event.messages,
-                        will_retry=(
-                            overflow_message is not None or route_failure_message is not None
-                        ),
+                    yield self._stamp_session_event(
+                        SessionAgentEndEvent(
+                            messages=event.messages,
+                            will_retry=(
+                                overflow_message is not None or route_failure_message is not None
+                            ),
+                            agent_id=event.agent_id,
+                            parent_id=event.parent_id,
+                            run_id=event.run_id,
+                        )
                     )
                 else:
                     yield event
@@ -3421,29 +3513,33 @@ class CodingSession:
                     # a deterministic order.
                     await asyncio.sleep(0)
             if overflow_message is not None:
-                session_event_1 = CompactionStartEvent(reason="overflow")
+                session_event_1 = self._stamp_session_event(CompactionStartEvent(reason="overflow"))
                 await self._extension_runtime.emit_event(session_event_1)
                 yield session_event_1
                 compacted = await self._try_overflow_compact(context=context)
-                compaction_end = CompactionEndEvent(
-                    reason="overflow",
-                    result=None,
-                    aborted=not compacted,
-                    will_retry=compacted,
-                    error_message=None if compacted else "Overflow compaction failed",
+                compaction_end = self._stamp_session_event(
+                    CompactionEndEvent(
+                        reason="overflow",
+                        result=None,
+                        aborted=not compacted,
+                        will_retry=compacted,
+                        error_message=None if compacted else "Overflow compaction failed",
+                    )
                 )
                 await self._extension_runtime.emit_event(compaction_end)
                 yield compaction_end
                 if compacted:
-                    retry_start = AutoRetryStartEvent(
-                        attempt=1,
-                        max_attempts=1,
-                        delay_ms=0,
-                        error_message=overflow_message.error_message or "Context overflow",
+                    retry_start = self._stamp_session_event(
+                        AutoRetryStartEvent(
+                            attempt=1,
+                            max_attempts=1,
+                            delay_ms=0,
+                            error_message=overflow_message.error_message or "Context overflow",
+                        )
                     )
                     await self._extension_runtime.emit_event(retry_start)
                     yield retry_start
-                    events = self._harness.continue_()
+                    events = self._harness.continue_(run_id=run_id)
                     self._invalidate_context_usage_cache()
                     overflow_retry_error: str | None = None
                     async for retry_event in events:
@@ -3466,16 +3562,23 @@ class CodingSession:
                                     )
                                 )
                         if isinstance(retry_event, AgentEndEvent):
-                            yield SessionAgentEndEvent(
-                                messages=retry_event.messages,
-                                will_retry=False,
+                            yield self._stamp_session_event(
+                                SessionAgentEndEvent(
+                                    messages=retry_event.messages,
+                                    will_retry=False,
+                                    agent_id=retry_event.agent_id,
+                                    parent_id=retry_event.parent_id,
+                                    run_id=retry_event.run_id,
+                                )
                             )
                         else:
                             yield retry_event
-                    session_event_4 = AutoRetryEndEvent(
-                        success=overflow_retry_error is None,
-                        attempt=1,
-                        final_error=overflow_retry_error,
+                    session_event_4 = self._stamp_session_event(
+                        AutoRetryEndEvent(
+                            success=overflow_retry_error is None,
+                            attempt=1,
+                            final_error=overflow_retry_error,
+                        )
                     )
                     await self._extension_runtime.emit_event(session_event_4)
                     yield session_event_4
@@ -3501,12 +3604,21 @@ class CodingSession:
             finally:
                 if events is not None:
                     settled_event = await self._dispatch_agent_settled()
+                if self._active_run_id == run_id:
+                    self._active_run_id = None
         if settled_event is not None:
             yield settled_event
 
     async def continue_(self) -> AsyncIterator[CodingSessionEvent]:
         """Continue the agent from restored state and persist new messages."""
-        context = self._diagnostic_context()
+        if self._harness.is_running:
+            raise RuntimeError(
+                "AgentHarness is already running; use steer() or follow_up() to queue messages."
+            )
+        run_id = uuid4().hex
+        self._active_run_id = run_id
+        self._active_turn_index = 0
+        context = self._diagnostic_context(run_id=run_id)
         await self._flush_pending_message_writes(context=context)
         await self._refresh_runtime_model_limits()
         # id() values can be reused once earlier message objects are freed.
@@ -3516,7 +3628,7 @@ class CodingSession:
         settled_event: AgentSettledEvent | None = None
         route_failure_message: AssistantMessage | None = None
         try:
-            events = self._harness.continue_()
+            events = self._harness.continue_(run_id=run_id)
             self._invalidate_context_usage_cache()
             async for event in events:
                 if isinstance(event, ToolExecutionEndEvent):
@@ -3534,9 +3646,14 @@ class CodingSession:
                     if self._should_auto_failover_huggingface_route(event.message):
                         route_failure_message = event.message
                 if isinstance(event, AgentEndEvent):
-                    yield SessionAgentEndEvent(
-                        messages=event.messages,
-                        will_retry=route_failure_message is not None,
+                    yield self._stamp_session_event(
+                        SessionAgentEndEvent(
+                            messages=event.messages,
+                            will_retry=route_failure_message is not None,
+                            agent_id=event.agent_id,
+                            parent_id=event.parent_id,
+                            run_id=event.run_id,
+                        )
                     )
                 else:
                     yield event
@@ -3557,22 +3674,98 @@ class CodingSession:
             finally:
                 if events is not None:
                     settled_event = await self._dispatch_agent_settled()
+                if self._active_run_id == run_id:
+                    self._active_run_id = None
         if settled_event is not None:
             yield settled_event
 
     async def _dispatch_agent_settled(self) -> AgentSettledEvent:
         """Dispatch and return the final session event for one started run."""
-        event = AgentSettledEvent()
+        event = self._stamp_session_event(AgentSettledEvent())
         await self._extension_runtime.emit_event(event)
         return event
 
-    def _diagnostic_context(self) -> AgentCallDiagnosticContext:
+    @property
+    def decision_engine(self) -> object | None:
+        """Return the optional judgment engine mounted on this session."""
+        return self._decision_engine
+
+    def sidecar_ledger(self) -> LedgerSink | None:
+        """Return the current memory or JSONL sidecar, if one is attached."""
+        if self._sidecar is None:
+            return None
+        return self._sidecar.current()
+
+    def build_judgment_context(self) -> JudgmentContext:
+        """Freeze the identity and turn index for a decision started now."""
+        return JudgmentContext(
+            session_id=self.session_id,
+            agent_id=self._config.agent_id,
+            parent_id=self._config.parent_id,
+            run_id=self._active_run_id,
+            origin={"turn_index": self._active_turn_index},
+        )
+
+    def _attach_session_ledger(self) -> None:
+        engine = self._decision_engine
+        if engine is None or not self._config.attach_session_ledger:
+            return
+        bind = getattr(engine, "bind_ledger", None)
+        if bind is None:
+            return
+        self._sidecar = SessionSidecarLedger(
+            lambda: self._config.storage,
+            cast(LedgerSink | None, self._config.ledger_sink),
+        )
+        bind(CompositeLedger([self._sidecar, EventEmittingLedgerSink(lambda: self._harness)]))
+
+    def _bind_turn_tracker(self, harness: AgentHarness) -> None:
+        self._detach_turn_tracker()
+        subscribe = getattr(harness, "subscribe", None)
+        if subscribe is None:
+            return
+
+        def on_event(event: AgentEvent) -> None:
+            if isinstance(event, TurnEndEvent):
+                self._active_turn_index += 1
+
+        self._turn_unsubscribe = subscribe(on_event)
+
+    def _detach_turn_tracker(self) -> None:
+        if self._turn_unsubscribe is not None:
+            self._turn_unsubscribe()
+            self._turn_unsubscribe = None
+
+    def _stamp_session_event[EventT: BaseAgentEvent](
+        self,
+        event: EventT,
+        *,
+        run_id: str | None | object = _UNSET_RUN_ID,
+    ) -> EventT:
+        if run_id is _UNSET_RUN_ID:
+            active_run: str | None = self._active_run_id
+        elif isinstance(run_id, str) or run_id is None:
+            active_run = run_id
+        else:
+            active_run = None
+        updates: dict[str, str | None] = {}
+        if event.agent_id is None:
+            updates["agent_id"] = self._config.agent_id
+        if event.parent_id is None:
+            updates["parent_id"] = self._config.parent_id
+        if event.run_id is None:
+            updates["run_id"] = active_run
+        if not updates:
+            return event
+        return event.model_copy(update=updates)
+
+    def _diagnostic_context(self, run_id: str | None = None) -> AgentCallDiagnosticContext:
         return AgentCallDiagnosticContext(
             provider_name=self._provider_name,
             model=self.model,
             cwd=self.cwd,
             session_id=self.session_id,
-            run_id=new_agent_call_run_id(),
+            run_id=run_id or new_agent_call_run_id(),
         )
 
     async def _persist_active_tool_history_repairs(self) -> ToolHistoryRepair | None:
@@ -3963,7 +4156,9 @@ class CodingSession:
             index_if_missing=False,
         )
         if persisted is not None:
-            await self._extension_runtime.emit_event(SessionInfoChangedEvent(name=persisted))
+            await self._extension_runtime.emit_event(
+                self._stamp_session_event(SessionInfoChangedEvent(name=persisted))
+            )
 
     def _should_auto_name_session(self) -> bool:
         if self._config.session_id is None or self._config.session_manager is None:

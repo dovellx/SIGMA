@@ -1054,6 +1054,7 @@ async def run_openai_rpc_mode(
     try:
         await RpcServer(session).run()
     finally:
+        await session.aclose()
         await provider.aclose()
 
 
@@ -1351,19 +1352,19 @@ async def run_print_mode(
             typer.echo(command.message)
         return True
     session = await prepared.adopt()
-    if startup_model_override:
-        await session.apply_startup_model_override(model)
-    session.extension_runtime.set_ui_bridge(StderrUiBridge())
-    for diagnostic in session.resource_diagnostics:
-        if diagnostic.kind == "project-trust":
-            typer.echo(diagnostic.format(), err=True)
-    await session.emit_pending_session_start()
-    renderer = create_event_renderer(
-        output,
-        custom_message_renderer=session.extension_runtime.render_custom_message,
-        cwd=session.cwd,
-    )
     try:
+        if startup_model_override:
+            await session.apply_startup_model_override(model)
+        session.extension_runtime.set_ui_bridge(StderrUiBridge())
+        for diagnostic in session.resource_diagnostics:
+            if diagnostic.kind == "project-trust":
+                typer.echo(diagnostic.format(), err=True)
+        await session.emit_pending_session_start()
+        renderer = create_event_renderer(
+            output,
+            custom_message_renderer=session.extension_runtime.render_custom_message,
+            cwd=session.cwd,
+        )
         terminal_command = parse_terminal_command(prompt)
         if terminal_command is not None:
             result = await session.run_terminal_command(

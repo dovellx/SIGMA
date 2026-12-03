@@ -6,6 +6,8 @@ from tau_agent.events import (
     AgentEndEvent,
     AgentEvent,
     AgentStartEvent,
+    BaseAgentEvent,
+    JudgmentRecordedEvent,
     MessageEndEvent,
     MessageStartEvent,
     MessageUpdateEvent,

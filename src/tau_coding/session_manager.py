@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from tau_coding.paths import TauPaths
 
 _MAX_SESSION_ID_BYTES = 128
-_RESERVED_SESSION_IDS = frozenset({"default", "index"})
+_RESERVED_SESSION_IDS = frozenset({"default", "index", "archive"})
 _WINDOWS_RESERVED_FILE_STEMS = frozenset(
     {"aux", "con", "nul", "prn"}
     | {f"com{index}" for index in range(1, 10)}
@@ -47,7 +47,7 @@ def validate_session_id(session_id: str) -> None:
     if len(session_id.encode("utf-8")) > _MAX_SESSION_ID_BYTES:
         raise ValueError(f"Session id must be at most {_MAX_SESSION_ID_BYTES} bytes")
     normalized_id = session_id.casefold()
-    if normalized_id in _RESERVED_SESSION_IDS:
+    if normalized_id in _RESERVED_SESSION_IDS or normalized_id.endswith(".ledger"):
         raise ValueError(f"Session id is reserved: {session_id}")
     if normalized_id.partition(".")[0] in _WINDOWS_RESERVED_FILE_STEMS:
         raise ValueError(f"Session id is not a portable file name: {session_id}")

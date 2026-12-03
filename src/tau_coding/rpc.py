@@ -13,6 +13,7 @@ from typing import IO, Literal, Protocol, cast
 import anyio
 from pydantic import BaseModel
 
+from tau_agent.events import BaseAgentEvent
 from tau_agent.messages import AssistantMessage, UserMessage
 from tau_agent.session import JsonlSessionStorage
 from tau_agent.session.entries import SessionEntry
@@ -158,6 +159,12 @@ class RpcServer:
 
     async def run(self) -> None:
         """Serve commands until stdin reaches EOF."""
+        try:
+            await self._serve()
+        finally:
+            await self._session.aclose()
+
+    async def _serve(self) -> None:
         await self._session.emit_pending_session_start()
         async with anyio.create_task_group() as tasks:
             while True:
@@ -184,7 +191,6 @@ class RpcServer:
                 await self._dispatch(cast(dict[str, object], value), tasks)
             if self._active_prompt_tasks:
                 self._session.cancel()
-        await self._session.aclose()
 
     async def _dispatch(self, command: dict[str, object], tasks: anyio.abc.TaskGroup) -> None:
         request_id = command.get("id")
@@ -776,6 +782,8 @@ def _resolve_session_id(session: RpcSession, reference: str) -> str:
 
 
 def _jsonable(value: object) -> JSONValue:
+    if isinstance(value, BaseAgentEvent):
+        return cast(JSONValue, value.model_dump(mode="json", by_alias=True, exclude_none=True))
     if isinstance(value, BaseModel):
         return cast(JSONValue, value.model_dump(mode="json", by_alias=True))
     if is_dataclass(value) and not isinstance(value, type):

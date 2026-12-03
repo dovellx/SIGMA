@@ -84,3 +84,4 @@ def test_wheel_includes_sigma_metadata_entrypoints_and_package_data(tmp_path: Pa
     assert RELEASE_NOTES_WHEEL_PATH in wheel_files
     assert wheel_files >= BUILTIN_RESOURCE_WHEEL_PATHS
     assert not any(path.startswith("tau_coding/data/skills/") for path in wheel_files)
+    assert "sigma_kernel/py.typed" in wheel_files

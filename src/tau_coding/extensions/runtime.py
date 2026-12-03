@@ -1260,12 +1260,18 @@ class ExtensionRuntime:
             extension_event = TurnStartEvent(
                 turn_index=self._extension_turn_index,
                 timestamp=time_ns() // 1_000_000,
+                agent_id=event.agent_id,
+                parent_id=event.parent_id,
+                run_id=event.run_id,
             )
         elif isinstance(event, AgentTurnEndEvent):
             extension_event = TurnEndEvent(
                 turn_index=self._extension_turn_index,
                 message=event.message,
                 tool_results=list(event.tool_results),
+                agent_id=event.agent_id,
+                parent_id=event.parent_id,
+                run_id=event.run_id,
             )
         await self.emit_event(extension_event)
         if isinstance(event, AgentTurnEndEvent):
